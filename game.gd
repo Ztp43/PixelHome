@@ -2,8 +2,11 @@ extends Control
 const Home = preload("res://home.gd")
 const Plan=Home.Plan
 const Builder=preload("res://ui/build_panel.gd")
+var seasons=preload("res://rendering/seasons.gd").new()
 var house=preload("res://rendering/house_renderer.gd").new()
 var builder:Builder
+const Stairs=preload("res://rendering/stairs.gd")
+var floors=preload("res://ui/floor_panel.gd").new()
 const SHEET = preload("res://art/furniture.png")
 const HOUSE = preload("res://art/icon.png")
 const Resident = preload("res://resident.gd")
@@ -65,6 +68,8 @@ func _ready() -> void:
 	in_test = "--test-ui" in OS.get_cmdline_user_args()
 	home = Home.new("") if in_test else Home.new()
 	player = Resident.new(home.items,home.plan)
+	if home.level!=0:player.at=Vector2(home.plan.landing)+Vector2(.5,.5)
+	seasons.update_calendar(Time.get_datetime_dict_from_system())
 	house.tick(self,0)
 	home.resident_cell=Vector2i(player.at.floor())
 	fit_house()
@@ -90,6 +95,8 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and player!=null:
+		if not floors.in_flight():floors.walking_to=-1
+		else:floors.cancel_ascent()
 		if action.pending>=0:action.cancel()
 		player.stop()
 		panning=false
@@ -100,13 +107,17 @@ func _notification(what: int) -> void:
 func _process(delta: float) -> void:
 	if home!=null and not manual_test:
 		house.tick(self,delta)
-		if house.light_time==0 and home.book.refresh(Time.get_date_string_from_system()):queue_redraw()
-	if journal.visible or help_open or confirm_empty or not strolling or manual_test: return
+		seasons.tick(self,delta)
+		if house.light_time==0:
+			seasons.update_calendar(Time.get_datetime_dict_from_system())
+			if home.book.refresh(Time.get_date_string_from_system()):queue_redraw()
+	if seasons.visible or floors.visible or floors.choosing or journal.visible or help_open or confirm_empty or not strolling or manual_test: return
 	tick_player(delta)
 
 func tick_player(delta: float) -> void:
 	var before := player.at
-	var changed=player.advance(delta)
+	var changed=floors.in_flight() or player.advance(delta)
+	floors.tick(self,delta)
 	home.resident_cell=Vector2i(player.at.floor())
 	var arrived=action.tick(delta)
 	if arrived>=0:
@@ -115,14 +126,15 @@ func tick_player(delta: float) -> void:
 		elif arrived in Activities.BOOKS:home.award(3)
 		elif arrived==5:home.award(4)
 	if changed or action.active>=0:
-		if before!=player.at and not panning:
+		if (before!=player.at or floors.in_flight()) and not panning:
 			# Keep the feet in the playable viewport when the room is zoomed in.
-			var feet=project(player.at)
-			var safe=feet.clamp(Vector2(68,218),Vector2(956,757))
+			var feet=player_feet()
+			var safe=feet.clamp(Vector2(68,maxf(218,113+78*scale_room)),Vector2(956,757))
 			pan+=(safe-feet)*minf(1.0,delta*12)
 		queue_redraw()
 
 func mode(walk: bool) -> void:
+	floors.stop()
 	action.cancel()
 	player.stop()
 	reset_interaction()
@@ -130,6 +142,7 @@ func mode(walk: bool) -> void:
 	home.resident_cell=Vector2i(player.at.floor())
 
 func travel_to(at: Vector2) -> void:
+	floors.stop()
 	action.cancel()
 	message=""
 	var problem=player.go_to(unproject(at))
@@ -137,12 +150,14 @@ func travel_to(at: Vector2) -> void:
 	queue_redraw()
 
 func use_object(id: int) -> void:
+	floors.stop()
 	message=""
 	var problem=action.start(id,home.items)
 	if problem!="":notify(problem)
 	queue_redraw()
 
 func use_nearest() -> void:
+	floors.stop()
 	if action.active>=0 or action.pending>=0:
 		action.cancel()
 		queue_redraw()
@@ -214,8 +229,11 @@ func draw_route() -> void:
 	draw_circle(Vector2.ZERO,5,Color("ffe58e"))
 	draw_set_transform(Vector2.ZERO)
 
+func player_feet() -> Vector2:
+	return Stairs.feet(self,home.plan,floors.progress) if floors.in_flight() else project(player.at)
+
 func draw_player() -> void:
-	var feet=project(player.at)
+	var feet=player_feet()
 	var size_px=1.12*scale_room
 	draw_set_transform(feet,0,Vector2(size_px,size_px*.39))
 	draw_circle(Vector2.ZERO,10.6,Color("56322e56"))
@@ -302,15 +320,7 @@ func btn(key: String, r: Rect2, title: String="", enabled:=true, active:=false, 
 	if title!="": txt(title,r.position.x,r.get_center().y+6,17,fg,true,r.size.x)
 
 func background() -> void:
-	draw_rect(Rect2(0,0,1440,900),Color("ecead9").lerp(Color("c7c6d8"),house.night))
-	for j in range(31):
-		for i in range(36):
-			var o=Vector2(i*34+(j%2)*17,j*30)
-			draw_circle(o,1.6,Color("76694a28"))
-	for s in [Vector2(108,229),Vector2(220,147),Vector2(830,178),Vector2(910,659),Vector2(192,694),Vector2(386,777),Vector2(77,590)]:
-		for t in range(-10,11):
-			var w=1+4*pow(1-abs(t)/10.0,3)
-			draw_rect(Rect2(s.x-w,s.y+t,w*2,1),Color("fffdf0"))
+	seasons.background(self)
 
 func project(uv: Vector2, z:=0.0) -> Vector2:
 	return origin+Vector2((uv.x-uv.y)*32,(uv.x+uv.y)*16-z)*scale_room
@@ -340,7 +350,7 @@ func diamond(r: Rect2i,c: Color,border: Color,z:=0.0) -> void:
 	draw_colored_polygon(pts,c)
 	if border.a>0: draw_polyline(pts,border,2.0,true)
 
-func sprite_at(id: int,row: Array,state: Array,ghost: bool,valid: bool,hilite: bool,opacity:=1.0) -> void:
+func sprite_at(id: int,row: Array,state: Array,ghost: bool,valid: bool,hilite: bool,opacity:=1.0,in_front:=false) -> void:
 	var idx=id*4+row[2]
 	var anchor=pos(id,row,state)
 	var area=Rect2(crop[idx])
@@ -357,9 +367,9 @@ func sprite_at(id: int,row: Array,state: Array,ghost: bool,valid: bool,hilite: b
 				draw_polyline(PackedVector2Array([a-Vector2(10*u,0),a,a-Vector2(0,10*v)]),Color("fff9af"),3,true)
 	var tint=Color.WHITE
 	if ghost: tint=Color(1,1,1,0.82) if valid else Color(1,0.49,0.45,0.74)
-	elif strolling and Home.type_of(id)==0 and id!=action.active:
+	elif in_front and strolling and Home.type_of(id)==0 and id!=action.active:
 		# Keep the resident visible when a tall object is between them and the camera.
-		var face=project(player.at,35)
+		var face=player_feet()-Vector2(0,35*scale_room)
 		if dst.has_point(face):
 			var px=area.position+(face-dst.position)*area.size/dst.size
 			if atlas.get_pixelv(Vector2i(px)).a>.5:
@@ -372,6 +382,9 @@ func sprite_at(id: int,row: Array,state: Array,ghost: bool,valid: bool,hilite: b
 func pick(at: Vector2) -> int:
 	for k in range(top_hits.size()-1,-1,-1):
 		var info=top_hits[k]
+		if info[0]==Home.STAIR:
+			if strolling and Stairs.hit(self,home.plan,at):return Home.STAIR
+			continue
 		if not info[1].has_point(at): continue
 		var pixel=info[2].position+(at-info[1].position)*info[2].size/info[1].size
 		if atlas.get_pixelv(Vector2i(pixel)).a>0.2: return info[0]
@@ -429,18 +442,23 @@ func room_view() -> void:
 			state=home.items.duplicate()
 			state[selected]=row
 	house.ground(self,plan,(grid or (previewing and kind<=1)) if builder==null else not builder.overview)
-	var order=home.ordered(state,player.footprint() if strolling and not attached() else Rect2())
+	var order=home.ordered(state,player.footprint() if strolling and not attached() and not floors.in_flight() else Rect2(),plan.stair_rect())
 	for id in order:
-		if id==Home.ACTOR: continue
+		if id>=Home.ACTOR: continue
 		if Home.type_of(id)==1:
 			sprite_at(id,state[id],state,id==selected and previewing and valid,true,selected==id and not moving)
 	for id in order:
-		if id==Home.ACTOR: continue
+		if id>=Home.ACTOR: continue
 		if Home.type_of(id)==0:
 			var footprint=Home.rect(id,state[id])
 			var center=project(Vector2(footprint.position)+Vector2(footprint.size)*.5)
 			house.glow(self,center+Vector2(5,5)*scale_room,Vector2(102,52)*maxf(1,footprint.size.length()*.53),Color("61341969"))
 			diamond(footprint,Color("61391935"),Color.TRANSPARENT,-2)
+	if plan.landing!=null and not plan.has_stairs():
+		top_hits.append([Home.STAIR])
+		diamond(Rect2i(plan.landing,Vector2i.ONE),Color("825639"),HONEY)
+		var entrance=project(Vector2(plan.landing)+Vector2(.5,.5))
+		txt("F",entrance.x-15,entrance.y+6,16,PAPER,true,30)
 	if strolling:draw_route()
 	if previewing and kind<=1:
 		diamond(Home.rect(selected,row),Color("73e598a0") if valid else Color("fb68599f"),LEAF if valid else BRICK,1)
@@ -451,9 +469,13 @@ func room_view() -> void:
 		builder.overlay(self)
 		return
 	if action.active in Activities.BOOKS:draw_book()
-	if strolling and not journal.visible and on_stage(mouse):
+	if strolling and not journal.visible and not floors.in_flight() and on_stage(mouse):
 		var pointed=pick(mouse)
-		if Activities.ACTIONS.has(pointed):
+		if pointed==Home.STAIR:
+			var tip=Vector2(clampf(mouse.x-69,12,872),maxf(96,mouse.y-59))
+			panel(Rect2(tip,Vector2(138,37)),LEAF,12,PAPER,1,3)
+			txt("上下楼  ·  F",tip.x,tip.y+25,16,PAPER,true,138)
+		elif Activities.ACTIONS.has(pointed):
 			var label="结束互动" if pointed==action.active or pointed==action.pending else Activities.ACTIONS[pointed]
 			var tip=Vector2(clampf(mouse.x-93,12,818),maxf(96,mouse.y-59))
 			panel(Rect2(tip,Vector2(186,37)),LEAF,12,PAPER,1,3)
@@ -524,6 +546,7 @@ func warehouse() -> void:
 		var r=Rect2(Vector2(1050+(j%3)*118,173+floori(j/3.0)*175),CARD)
 		buttons[key]=r
 		var placed=home.items[id]!=null
+		var other=home.item_level(id)
 		var active=selected==id
 		var edge=LEAF if active else (Color("ba7e43") if key==hover else LINE)
 		panel(r,Color("e3edcf") if active else (Color("ffebbf") if key==hover else Color("fff3d9")),15,edge,3 if active else 2)
@@ -531,6 +554,9 @@ func warehouse() -> void:
 		if placed:
 			draw_circle(at+Vector2(90,18),10,LEAF)
 			mark(at.x+90,at.y+18,PAPER)
+		if not placed and other>=0:
+			panel(Rect2(at+Vector2(40,3),Vector2(65,24)),Color("eac793"),9)
+			txt(Home.LEVELS[other],at.x+40,at.y+20,13,INK,true,65)
 		var mid=at+Vector2(54,105)
 		draw_line(at+Vector2(12,118),at+Vector2(96,118),Color("a886553f"),1.2)
 		draw_set_transform(mid,0,Vector2(1,.25))
@@ -564,7 +590,7 @@ func hud() -> void:
 	btn("walk",Rect2(305,34,97,48),"漫步",true,strolling)
 	btn("edit",Rect2(410,34,97,48),"布置",true,not strolling)
 	btn("build",Rect2(515,34,112,48),"建造  B",not home.locked)
-	btn("empty",Rect2(639,34,122,48),"全部收纳",home.items.count(null)<Home.COUNT)
+	btn("empty",Rect2(639,34,122,48),"收纳本层",home.items.count(null)<Home.COUNT)
 	for j in range(4):
 		var key=["undo","redo","grid","help"][j]
 		var enabled=[not home.past.is_empty(),not home.future.is_empty(),true,true][j]
@@ -594,7 +620,8 @@ func hud() -> void:
 		txt("滚轮缩放   ·   右键拖动画面   ·   点击家具编辑",477,845,17,HAZEL,false,501)
 	else:
 		txt(Home.NAMES[selected],280,846,19,LEAF,true)
-		txt("点击落位" if moving else "已选中",405,845,16,HAZEL)
+		var other=home.item_level(selected)
+		txt(("从"+Home.LEVELS[other]+"搬入") if other>=0 and other!=home.level else ("点击落位" if moving else "已选中"),398,845,15,HAZEL)
 		btn("spin",Rect2(526,817,111,43),"旋转  R",Home.type_of(selected)!=3)
 		btn("store",Rect2(645,817,118,43),"收纳  Del",home.items[selected]!=null)
 		btn("cancel",Rect2(773,817,141,43),"取消  Esc")
@@ -607,8 +634,8 @@ func empty_dialog() -> void:
 	draw_rect(Rect2(0,0,1440,900),Color("33201b87"))
 	buttons.clear()
 	panel(Rect2(466,307,508,278),PAPER,24,INK,3,8)
-	txt("要从空房间开始吗？",466,372,27,INK,true,508)
-	txt("全部家具会放回仓库，本次游戏中可以撤销。",466,424,18,HAZEL,false,508)
+	txt("要收起本层家具吗？",466,372,27,INK,true,508)
+	txt("本层家具将放回共享仓库，其他楼层保持原样。",466,424,18,HAZEL,false,508)
 	btn("keep",Rect2(529,484,175,55),"保留布置")
 	btn("accept",Rect2(736,484,175,55),"全部收纳",true,true)
 
@@ -624,7 +651,7 @@ func help_screen() -> void:
 		["家园手册","按 J 查看日常、购买、手作和图鉴。"],
 		["布置","按 Tab 切换模式。选仓库物品自动进入布置。"],
 		["调整位置","R 旋转，Esc 或右键取消，Del 收纳。"],
-		["桌面物件","对准桌面绿点放下。收起桌子时会一起收回。"],
+		["楼层","点击台阶或按 F 选楼层，沿墙移梯可按 R 换向。"],
 		["地毯与墙饰","地毯可铺在家具下，挂画要避开窗户。"],
 		["调整视野","滚轮缩放，右键拖动画面，点击百分比复位。"],
 		["修改布局","Ctrl + Z 撤销，Ctrl + Y 重做，G 切换网格。"],
@@ -634,7 +661,7 @@ func help_screen() -> void:
 		txt(lines[i][0],432,y,18,LEAF,true)
 		txt(lines[i][1],565,y,17,INK)
 	draw_line(Vector2(430,633),Vector2(1010,633),LINE,1)
-	txt("像素家园   v0.3.0     ·     离线版     ·     Godot 4.8",384,686,17,HAZEL,false,672)
+	txt("像素家园   v0.4.2     ·     离线版     ·     Godot 4.8",384,686,17,HAZEL,false,672)
 
 func _draw() -> void:
 	buttons.clear()
@@ -645,6 +672,14 @@ func _draw() -> void:
 		return
 	hud()
 	warehouse()
+	floors.chip(self)
+	seasons.chip(self)
+	if seasons.visible:
+		seasons.render(self)
+		return
+	if floors.visible or floors.choosing:
+		floors.render(self)
+		return
 	if help_open: help_screen()
 	if confirm_empty: empty_dialog()
 	if journal.visible: journal.render(self)
@@ -658,6 +693,7 @@ func on_stage(at: Vector2) -> bool:
 	return Rect2(0,94,1020,707).has_point(at)
 
 func reset_interaction() -> void:
+	floors.stop()
 	selected=-1
 	pressed=-1
 	moving=false
@@ -713,8 +749,8 @@ func fit_house() -> void:
 		lo=lo.min(mid-Vector2(37,152))
 		hi=hi.max(mid+Vector2(37,34))
 	var extent=hi-lo
-	zoom=clampf(minf(963.0/extent.x,674.0/extent.y)/1.41,.12,1.0)
-	if builder!=null:zoom*=.74 if builder.tool==0 else .93
+	zoom=clampf(minf(963.0/extent.x,674.0/extent.y)/1.41,.12,1.42 if home.level!=0 else 1.0)
+	if builder!=null:zoom=minf(zoom,.98)*.74 if builder.tool==0 else zoom*.93
 	pan=(Vector2(0,100)-(hi+lo)*.5)*scale_room
 	queue_redraw()
 
@@ -745,6 +781,10 @@ func trigger(k: String) -> void:
 		page=0
 	else:
 		match k:
+			"floors":floors.open(self)
+			"season":
+				mode(true)
+				seasons.visible=true
 			"build":
 				if home.locked:
 					notify("存档处于只读保护")
@@ -798,6 +838,26 @@ func trigger(k: String) -> void:
 
 func _input(e: InputEvent) -> void:
 	if home==null: return
+	if floors.in_flight():
+		if (e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE) or (e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_RIGHT):
+			floors.cancel_ascent()
+		return
+	if seasons.visible:
+		if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:seasons.visible=false
+		if e is InputEventMouse:
+			mouse=e.position
+			hover=key_at(mouse)
+			if e is InputEventMouseButton and e.pressed:
+				if e.button_index==MOUSE_BUTTON_RIGHT:seasons.visible=false
+				elif e.button_index==MOUSE_BUTTON_LEFT:
+					if hover=="close":seasons.visible=false
+					elif hover=="auto":seasons.set_preview(-1,self)
+					elif hover.begins_with("scene"):seasons.set_preview(hover.substr(5).to_int(),self)
+		queue_redraw()
+		return
+	if floors.visible or floors.choosing:
+		floors.input(self,e)
+		return
 	if builder!=null:
 		builder.input(self,e)
 		return
@@ -820,6 +880,7 @@ func _input(e: InputEvent) -> void:
 				player.key(key,false)
 			elif not e.echo and not help_open and not confirm_empty and pressed<0 and not e.ctrl_pressed and not e.alt_pressed:
 				if not strolling:mode(true)
+				floors.stop()
 				action.cancel()
 				player.key(key,true)
 				message=""
@@ -832,6 +893,7 @@ func _input(e: InputEvent) -> void:
 		if e.keycode in [KEY_F1,KEY_ESCAPE] and help_open:
 			trigger("close")
 		elif help_open: return
+		elif e.keycode==KEY_F:trigger("floors")
 		elif e.keycode==KEY_B:trigger("build")
 		elif e.keycode==KEY_J:trigger("journal")
 		elif e.keycode==KEY_E and strolling:use_nearest()
@@ -859,7 +921,8 @@ func _input(e: InputEvent) -> void:
 	if pointing!=under_mouse:
 		under_mouse=pointing
 		queue_redraw()
-	mouse_default_cursor_shape=CURSOR_POINTING_HAND if hit!="" or (pointing>=0 and (not strolling or Activities.ACTIONS.has(pointing))) else CURSOR_ARROW
+	var over_stairs=pointing==Home.STAIR
+	mouse_default_cursor_shape=CURSOR_POINTING_HAND if hit!="" or over_stairs or (pointing>=0 and (not strolling or Activities.ACTIONS.has(pointing))) else CURSOR_ARROW
 	if e is InputEventMouseMotion:
 		if panning:
 			move_camera(e.relative)
@@ -867,6 +930,7 @@ func _input(e: InputEvent) -> void:
 		elif pressed>=0 and mouse.distance_to(down)>6:
 			moving=true
 		if moving or (strolling and Activities.ACTIONS.has(pointing)):queue_redraw()
+		if strolling and (over_stairs or Stairs.hit(self,home.plan,mouse-e.relative)):queue_redraw()
 		return
 	if not e is InputEventMouseButton:return
 	if confirm_empty:
@@ -904,7 +968,8 @@ func _input(e: InputEvent) -> void:
 		trigger(hit)
 	elif on_stage(mouse):
 		if strolling:
-			if Activities.ACTIONS.has(pointing):use_object(pointing)
+			if over_stairs:trigger("floors")
+			elif Activities.ACTIONS.has(pointing):use_object(pointing)
 			else:travel_to(mouse)
 		elif moving:
 			drop(mouse)
@@ -1032,6 +1097,7 @@ func test_ui() -> void:
 	trigger("close")
 	failures+=await test_life(output)
 	failures+=await test_construction(output)
+	failures+=await test_floors(output)
 	print("UI TESTS: ",failures," failures")
 	get_tree().quit(failures)
 
@@ -1103,6 +1169,7 @@ func test_drag_uv(from:Vector2,to:Vector2) -> void:
 func test_construction(output:String) -> int:
 	var failures=0
 	home.plan=Plan.new()
+	home.plan.landing=Home.DEFAULT_STAIRS
 	home.items=Home.new("").items
 	home.book.money=200
 	player.at=Vector2(5.98,4.47)
@@ -1183,3 +1250,152 @@ func test_construction(output:String) -> int:
 	if builder!=null or home.book.money!=0 or home.plan.kind(Vector3i(6,0,0))!=2:failures+=1
 	print("CONSTRUCTION UI TESTS: ",failures," failures")
 	return failures
+
+func test_floors(output:String) -> int:
+	var errors=0
+	home.book.money=400
+	seasons.set_preview(0,self)
+	mode(true)
+	tab=0
+	page=0
+	test_key(KEY_F,true)
+	await example_frame(output,"floor-map")
+	test_click(buttons["floor1"].get_center(),true)
+	await example_frame(output,"floor-cost")
+	test_click(buttons["go"].get_center(),true)
+	if floors.walking_to!=1 or home.book.money!=400:errors+=1
+	test_key(KEY_ESCAPE,true)
+	if floors.walking_to!=-1 or home.level!=0 or home.book.money!=400:errors+=1
+	await example_frame(output,"spring")
+	test_click(buttons["floors"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["floor1"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["go"].get_center(),true)
+	for n in 190:
+		tick_player(.05)
+		if floors.in_flight() and floors.progress>=.42:break
+	if floors.direction!=1 or home.level!=0 or home.book.money!=400:errors+=1
+	await example_frame(output,"stairs-up")
+	test_key(KEY_ESCAPE,true)
+	for n in 45:tick_player(.05)
+	if floors.in_flight() or home.level!=0 or home.book.money!=400:errors+=1
+	# Clicking a visible tread above the floor must open the map.
+	test_click(Stairs.point(self,home.plan,4.5,0,5*Stairs.RISE),true)
+	await RenderingServer.frame_post_draw
+	if not floors.visible:
+		printerr("No map on stair click")
+		return errors+1
+	test_click(buttons["floor1"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["go"].get_center(),true)
+	for n in 45:tick_player(.05)
+	if home.level!=1 or home.book.money!=300:
+		printerr("Stair trip failed ",floors.warning," ",home.level," ",player.at)
+		return errors+1
+	await example_frame(output,"upstairs")
+	# Carry an item through the actual warehouse UI. Cancel without affecting 1F.
+	test_click(buttons["item1"].get_center(),true)
+	test_click(buttons["item1"].get_center(),false)
+	test_key(KEY_ESCAPE,true)
+	if home.item_level(1)!=0:errors+=1
+	test_click(buttons["item1"].get_center(),true)
+	test_click(buttons["item1"].get_center(),false)
+	test_click(project(Vector2(3,2.5)),true)
+	test_click(project(Vector2(3,2.5)),false)
+	if home.item_level(1)!=1 or home.items[1]!=[2,1,0]:errors+=1
+	trigger("undo")
+	if home.item_level(1)!=0:errors+=1
+	trigger("redo")
+	if home.item_level(1)!=1:errors+=1
+	mode(true)
+	for row in [[10,1,1,0],[4,4,0,3],[7,1,2,0],[34,2,2,0],[30,1,0,0]]:
+		if not home.place(row[0],[row[1],row[2],row[3]]):
+			printerr("Unable to place ",row)
+			errors+=1
+	if not home.place(22,[3,0,0,1]):errors+=1
+	if home.items[17]!=[10,0,0]:errors+=1
+	test_click(buttons["season"].get_center(),true)
+	await example_frame(output,"calendar")
+	test_click(buttons["scene3"].get_center(),true)
+	await example_frame(output,"winter-room")
+	if seasons.preview!=3 or seasons.weather!=3:errors+=1
+	test_key(KEY_F,true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["floor2"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["go"].get_center(),true)
+	for n in 17:tick_player(.05)
+	await example_frame(output,"stairs-bedroom")
+	for n in 28:tick_player(.05)
+	if home.level!=2 or home.book.money!=200:errors+=1
+	seasons.set_preview(2,self)
+	home.place(2,[1,2,0])
+	home.place(6,[1,3,2])
+	home.place(26,[4,0,0])
+	home.place(31,[0,4,0])
+	home.place(23,[4,0,0,1])
+	home.place(13,[1,2,0])
+	mouse=Vector2.ZERO
+	message=""
+	await example_frame(output,"autumn-attic")
+	test_click(project(Vector2(home.plan.landing)+Vector2(.5,.5)),true)
+	await RenderingServer.frame_post_draw
+	if not floors.visible:return errors+1
+	test_click(buttons["floor3"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["go"].get_center(),true)
+	if floors.direction!=-1:errors+=1
+	test_key(KEY_F,true)
+	if floors.visible:errors+=1
+	for n in 16:tick_player(.05)
+	await example_frame(output,"stairs-down")
+	for n in 29:tick_player(.05)
+	if home.level!=3 or home.book.money!=100 or floors.in_flight():errors+=1
+	seasons.set_preview(1,self)
+	await example_frame(output,"basement")
+	test_key(KEY_F,true)
+	await example_frame(output,"all-levels")
+	test_click(buttons["floor0"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["go"].get_center(),true)
+	for n in 45:tick_player(.05)
+	if home.level!=0 or home.book.money!=100:errors+=1
+	test_key(KEY_F,true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["relocate"].get_center(),true)
+	test_click(project(Vector2(8.5,7.5)),true)
+	if not floors.choosing:errors+=1
+	message=""
+	mouse=project(Vector2(9.5,8.5))
+	await example_frame(output,"stairs-preview")
+	test_click(mouse,true)
+	if floors.choosing or home.plan.landing!=Vector2i(9,8):errors+=1
+	mouse=Vector2.ZERO
+	message=""
+	await example_frame(output,"summer")
+	# A corner offers two different flights. R must change the preview and
+	# committing must preserve the chosen orientation.
+	test_key(KEY_F,true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["relocate"].get_center(),true)
+	mouse=project(Vector2(9.5,9.5))
+	await RenderingServer.frame_post_draw
+	if floors.options.size()<2:return errors+1
+	var first_dir=floors.options[0].uphill
+	test_key(KEY_R,true)
+	test_click(mouse,true)
+	if home.plan.uphill==first_dir or floors.choosing:errors+=1
+	if home.move_stairs(Vector2i(2,9),0)!="":errors+=1
+	mouse=Vector2.ZERO
+	message=""
+	await example_frame(output,"stairs-reverse")
+	test_key(KEY_F,true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["corner"].get_center(),true)
+	if floors.visible or home.plan.landing!=Home.DEFAULT_STAIRS or home.plan.uphill!=Vector2i.UP or home.plan.support!=Vector2i.LEFT:errors+=1
+	var before=home.snapshot().duplicate(true)
+	seasons.set_preview(-1,self)
+	if seasons.preview>=0 or before!=home.snapshot():errors+=1
+	print("FLOORS UI TESTS: ",errors," failures")
+	return errors

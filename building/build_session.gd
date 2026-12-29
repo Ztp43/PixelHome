@@ -57,6 +57,14 @@ func expand(area:Rect2i) -> String:
 	if not linked:return "请紧贴原房屋扩建，角与角相接不通行"
 	plan.outline()
 	if plan.tiles.size()>Plan.MAX_AREA or plan.bounds.get_area()>65536:return "房屋已达本版地图容量上限"
+	# A complete flight follows its supporting wall as one unit, never in pieces.
+	if plan.has_stairs():
+		var start=plan.landing+plan.uphill
+		if old.has(Plan.edge(start,plan.support)):
+			while plan.tiles.has(start+plan.support):
+				start+=plan.support
+				plan.landing+=plan.support
+			if plan.stair_error()!="":return "请沿整座楼梯扩建，或先按 F 移动楼梯"
 	# Carry each fitting along the normal of its previous exterior wall.
 	var dests={}
 	for e in old:
@@ -110,6 +118,7 @@ func change_edge(e:Vector3i,tool:String,design:int,face:int) -> String:
 				return ""
 		"hang":
 			if design<22 or design>25 or not home.book.is_owned(design):return "挂饰不可用"
+			if home.item_level(design) not in [-1,home.level]:return "请先通过仓库将挂饰搬到本层"
 			if not plan.hangable(e) or (id>=0 and id!=design):return "请选择无门窗和挂饰的可见墙面"
 			items[design]=Plan.anchor(e,1)
 			return ""
@@ -136,6 +145,7 @@ func edit(tool:String,targets:Array,design:=0,face:=1) -> String:
 				if v is Array:problem=change_edge(v[0],tool,design,v[1])
 				else:problem=change_edge(v,tool,design,face)
 		if problem!="":break
+	if problem=="":problem=plan.stair_error()
 	if problem=="":
 		for id in items.size():
 			if items[id]!=null:

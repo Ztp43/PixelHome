@@ -1,14 +1,16 @@
 # 像素家园 | PixelHome
 
-《筑梦家园》v0.3.0 从一间 10×10 的等距小屋开始，框选扩建，自己分隔卧室和客厅。36 款物件，三头身住户，随本地时间变化的窗景和灯光。进度保存在本机，可完全离线游玩。
+《四季小楼》v0.4.2 从一间 10×10 的等距小屋开始，规划卧室、客厅和阁楼。布置 36 款家具与摆件，在四个楼层间穿行，欣赏随日历变化的窗外四季。进度保存在本机，可完全离线游玩。
 
-**[下载 Windows x64 版](https://github.com/Ztp43/PixelHome/releases/download/v0.3.0/PixelHome-v0.3.0-Windows-x64.zip)** · [所有版本](https://github.com/Ztp43/PixelHome/releases) · [操作说明](使用说明.txt)
+**[GitHub 已发布版本](https://github.com/Ztp43/PixelHome/releases/latest)** · [操作说明](使用说明.txt)
 
-![扩建后的小屋，角色穿过木门来到卧室](docs/screenshots/home.png)
+![沿靠墙楼梯上楼](docs/screenshots/stairs.png)
 
-| 建造工坊 | 夜晚灯光 |
+![春日小屋](docs/screenshots/spring.png)
+
+| 家园楼层 | 冬夜卧室 |
 | --- | --- |
-| ![选择墙纸并预览结算费用](docs/screenshots/build.png) | ![窗外的夜空和屋内的灯光](docs/screenshots/night.png) |
+| ![楼层选择和微缩户型图](docs/screenshots/levels.png) | ![二楼窗外的雪景](docs/screenshots/winter.png) |
 
 ## 试玩
 
@@ -20,7 +22,13 @@
 
 按 B 进入建造。扩建按新增格数收费，支持直线建墙、矩形框房和门窗、地板、墙纸、挂饰。按住 Shift 点击地板或墙纸可整间铺设。工坊内再次按 B 查看完整房屋。按 Enter 结算，Esc 取消。土地永久保留，付费建材可全额退还，建筑草稿独立撤销。
 
-首次运行优先读取 home_v3.json。缺少新版进度时，依次查找旧版 home_v2.json、home.json。第一次有效保存生成独立的 home_v3.json，保留原存档。两个版本此后的改动各自保存。存档目录为 %APPDATA%\PixelHome\saves。
+按 F 或点击楼梯选择楼层。二楼、阁楼、地下室各自从 5×5 格起步，首次开通每层 100 金币。阁楼需先开通二楼。小人会自动走到入口，沿十级石阶上下楼。走近楼梯时按 Esc 或 WASD 可中止，上楼期间按 Esc 可原路折返。上楼走到顶端时换层，下楼先换到目标楼层，再从梯顶走到入口。只在首次换到新楼层时结算。楼层之间共享金币、仓库及每日委托。通过仓库可以将家具搬到当前楼层，随桌摆件跟随承载家具移动。
+
+新楼梯的顶端贴着房间最高的墙角，沿左上墙向左下方延伸。按 F 选「贴左上墙」可将已有楼梯移回这个位置。想选其他位置时，点击「移动本层楼梯」。梯身占沿墙连续三格，底部另留一格入口。选择显示绿色预览的入口，若有多个可用方向，按 R 切换，点击放置。外墙和室内隔墙都能安装扶手，不能占用门窗、家具、地毯或挂饰。扩建时整座楼梯会随完整外墙平移。
+
+左上角天气按钮可以预览春日樱花、夏雨、秋林和冬雪。默认根据本机日期模拟四季与天气。预览不改变每日委托，关闭游戏后自动恢复跟随日历。
+
+首次运行优先读取 home_v5.json。缺少新版进度时，依次查找旧版 home_v4.json、home_v3.json、home_v2.json、home.json。第一次有效保存生成独立的 home_v5.json，保留原存档。尚无楼梯的旧存档优先使用左上墙角。若初始龟背竹挡住台阶且旁边有空位，会将它移到梯旁。升级时若一楼楼梯仍与 v0.4.1 自动选定的前沿位置吻合，会尝试将它移回左上角。新版保存后，手动调整的位置和方向会保留。两个版本此后的改动各自保存。存档目录为 %APPDATA%\PixelHome\saves。
 
 ## 从源码运行
 
@@ -34,6 +42,8 @@
 godot --headless --path . --import
 godot --headless --path . --script res://tests/test.gd
 godot --headless --path . --script res://tests/test_building.gd
+godot --headless --path . --script res://tests/test_floors.gd
+godot --headless --path . --script res://tests/test_stairs.gd
 godot --path . --resolution 1440x900 -- --test-ui
 New-Item -ItemType Directory -Force -Path ../release/PixelHome
 godot --headless --path . --export-release Windows ../release/PixelHome/PixelHome.exe
@@ -43,11 +53,11 @@ godot --headless --path . --export-release Windows ../release/PixelHome/PixelHom
 
 ## 修改游戏
 
-- home.gd 管理家具目录、初始布局、摆放校验、遮挡顺序、历史记录和存档。保留 v1/v2 编号与归属，v3 存储可变户型及墙段坐标。
+- home.gd 管理家具目录、初始布局、摆放校验、遮挡顺序、历史记录和存档。保留 v1/v2 编号与归属，兼容 v3 的可变户型及墙段坐标。v4 保存每层独立的建筑、楼梯和家具布置，跨楼层检查重复物品。v5 增加楼梯朝向和支撑墙方位。
 - building/floor_plan.gd 按格与格边保存建筑数据。格边起点为 (x,y)，轴 0 沿 x，轴 1 沿 y。墙段记录结构和正反两侧饰面。v3 的价格编号不可改价，未来新价应分配新编号，以保存旧建材的实际成本。
 - building/build_session.gd 将每次拖动作为一条可撤销的草稿操作。最终按新增土地和材料净变化一次性结算。写入失败回退，确认后清空旧布局撤销记录。
-- 地块上限 4096 格，外接矩形上限 65536 格，以限制双倍寻路网格的内存占用。通路检查先划分结构房间，再验证扣除家具后是否存在覆盖全部房间的可行路径。未购买内院不可通行。
-- rendering/house_renderer.gd 动态绘制模块化房屋、门和昼夜光线。ui/build_panel.gd 负责建造工具交互。
+- 每层地块上限 4096 格，外接矩形上限 65536 格，以限制双倍寻路网格的内存占用。通路检查先划分结构房间，再验证扣除家具后是否存在覆盖全部房间的可行路径。未购买内院不可通行。
+- rendering/house_renderer.gd 动态绘制模块化房屋、门和昼夜光线。ui/build_panel.gd 负责建造工具交互。ui/floor_panel.gd 处理楼层地图和换层动作。rendering/stairs.gd 按相同的台阶尺寸绘制梯身、计算落脚位置和点击范围。rendering/seasons.gd 按本机日期和每六小时一个时段生成天气，景色预览不会写入存档。
 - activities.gd 根据家具朝向和可达的空格选互动位置，抵达后才结算日常。collection.gd 处理委托、金币、材料、购买与制作。journal.gd 绘制家园手册并处理页面交互。
 - game.gd 负责等距投影、图集裁剪、交互模式、角色动画、摆放预览和中文界面。
 - resident.gd 负责连续移动、AStarGrid2D 寻路、拐角检测和手动接管。装修变化自动更新障碍，地毯不挡路。小人的脚底占地参与家具遮挡排序。

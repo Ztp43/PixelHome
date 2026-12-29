@@ -1,4 +1,5 @@
 extends RefCounted
+const Stairs=preload("res://rendering/stairs.gd")
 const Plan=preload("res://building/floor_plan.gd")
 const Home=preload("res://home.gd")
 const BOARDS=preload("res://art/boards.png")
@@ -31,7 +32,7 @@ func tick(g,dt:float) -> void:
 		light_time=0
 		var tm=Time.get_time_dict_from_system()
 		var now=tm.hour*60+tm.minute
-		if minute!=now:
+		if minute!=now and g.seasons.preview<0:
 			time_of_day(now)
 			g.queue_redraw()
 	var plan=g.home.plan
@@ -72,8 +73,9 @@ func ground(g,plan:Plan,grid:bool) -> void:
 		if not screen.has_point(center):continue
 		var variant=posmod(p.x,2)+posmod(p.y,2)*2
 		var src=Rect2(variant*132,68*plan.tiles[p],132,68)
+		var finish=tint if plan.tiles[p]!=0 else (tint*[Color.WHITE,Color("f3ffee"),Color("ffdfc4"),Color("c8bfd4")][g.home.level])
 		var size=Vector2(66.4,34.3)*f
-		g.draw_texture_rect_region(BOARDS,Rect2(center-size*.5,size),src,tint)
+		g.draw_texture_rect_region(BOARDS,Rect2(center-size*.5,size),src,finish)
 	for e in plan.segments():
 		if plan.border.get(e,1)<0:continue
 		var a=g.project(Plan.base(e))
@@ -122,8 +124,8 @@ func wall(g,plan:Plan,e:Vector3i,decor:int,state:Array) -> void:
 	elif k in Plan.WINDOWS and night>.59:frame+=5
 	if k==6 and e.y!=4:frame=14 if night>.59 else 13
 	var mult=tint
-	var focal=g.action.anchor if g.attached() else g.player.at
-	var feet=g.project(focal)
+	if design==0:mult*=[Color.WHITE,Color("e5fffb"),Color("ffe0c2"),Color("cec5db")][g.home.level]
+	var feet=g.project(g.action.anchor) if g.attached() else g.player_feet()
 	var delta=(at-feet)/f
 	var faded=ext==0 and g.strolling and abs(delta.x)<38 and delta.y>0 and delta.y<145
 	if ext==0:
@@ -133,8 +135,17 @@ func wall(g,plan:Plan,e:Vector3i,decor:int,state:Array) -> void:
 			fading[e][1]=desired
 			mult.a=desired if g.manual_test else fading[e][0]
 	if ext==0 and not g.strolling and g.builder==null:mult.a=.55
+	if ext==0 and plan.support.x+plan.support.y>0 and plan.stair_wall(e) and g.builder==null:
+		mult.a=.14
 	var dest=Rect2(at-Vector2(24,141)*f,Vector2(48,150)*f)
 	g.draw_texture_rect_region(WALLS,dest,Rect2((design*2+e.z)*96,frame*300,96,300),mult)
+	if ext>0 and g.home.level in [2,3]:
+		var beam=Color("88543b") if g.home.level==2 else Color("736174")
+		var cap=Vector2(0,118*f)
+		g.draw_line(a-cap,b-cap,beam*tint,7*f)
+		if posmod(e.x+e.y,3)==0 and not k in Plan.WINDOWS:
+			g.draw_line(a,a-cap,beam*tint,6*f)
+			g.draw_line(a+Vector2(f,0),a-cap+Vector2(f,0),beam.lightened(.24)*tint,1.4*f)
 	# Vertical end grain caps at exposed wall corners.
 	var next=e+Vector3i(Plan.along(e).x,Plan.along(e).y,0)
 	if not plan.present(next) or plan.border.get(next,1)<0:
@@ -145,11 +156,13 @@ func wall(g,plan:Plan,e:Vector3i,decor:int,state:Array) -> void:
 	if decor>=0 and (not cutaway or ext==1):
 		g.sprite_at(decor,state[decor],state,g.moving and g.selected==decor,true,g.selected==decor,mult.a)
 	if k in Plan.WINDOWS:
+		if ext==1:g.seasons.window(g,e,at,k)
 		glow(g,at-Vector2(0,72*f),Vector2(86,144),Color(1,.91,.69,.13*(1-night)))
 
 func paint(g,plan:Plan,state:Array,order:Array,valid:bool) -> void:
 	# Keep furniture and its children together. Insert walls just before the
 	# nearest footprint on the camera side, in back-to-front segment order.
+	var in_front=false
 	var pending=[]
 	var art={}
 	for id in range(22,26):
@@ -161,16 +174,25 @@ func paint(g,plan:Plan,state:Array,order:Array,valid:bool) -> void:
 	for id in order:
 		if id!=Home.ACTOR and Home.type_of(id) in [1,3]:continue
 		if id==Home.ACTOR or Home.type_of(id)==0:
-			var box=g.player.footprint() if id==Home.ACTOR else Rect2(Home.rect(id,state[id]))
+			var box:Rect2
+			if id==Home.ACTOR:box=g.player.footprint()
+			elif id==Home.STAIR:box=Rect2(plan.stair_rect())
+			else:box=Rect2(Home.rect(id,state[id]))
 			for e in pending.duplicate():
 				var start=Vector2(Plan.base(e))
 				if (e.z==0 and box.position.y>=start.y and box.end.x>start.x) or (e.z==1 and box.position.x>=start.x and box.end.y>start.y):
 					wall(g,plan,e,art.get(e,-1),state)
 					pending.erase(e)
+		if id==Home.STAIR:
+			Stairs.draw(g,plan)
+			g.top_hits.append([Home.STAIR])
+			if g.floors.in_flight():in_front=true
+			continue
 		if id==Home.ACTOR:
 			g.draw_player()
+			in_front=true
 			continue
-		g.sprite_at(id,state[id],state,g.moving and id==g.selected and valid,true,g.selected==id and not g.moving)
+		g.sprite_at(id,state[id],state,g.moving and id==g.selected and valid,true,g.selected==id and not g.moving,1.0,in_front)
 		if id==g.action.active:g.draw_activity(id)
 		if id in [17,26]:
 			var p=g.pos(id,state[id],state)-Vector2(0,60 if id==26 else 23)*g.scale_room

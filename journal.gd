@@ -86,7 +86,10 @@ func tasks(g,book) -> void:
 		g.panel(Rect2(290,y,859,77),Color("eef2da") if done else Color("fff2d5"),13,LINE,1)
 		g.thumbnail(TASK_ICON[i],Rect2(307,y+9,65,58))
 		g.txt(row[0],395,y+31,19,INK,true)
-		g.txt("点击电视柜，看小鱼在屏幕上游动。" if i==4 and g.home.items[5]!=null else TIPS[i],395,y+58,16,HAZEL)
+		var tip="点击电视柜，看小鱼在屏幕上游动。" if i==4 and g.home.items[5]!=null else TIPS[i]
+		var floor_id=g.home.item_level(TASK_ICON[i])
+		if i>0 and floor_id>=0 and floor_id!=g.home.level:tip=Home.NAMES[TASK_ICON[i]]+"在"+Home.LEVELS[floor_id]+"，可前往或搬至本层。"
+		g.txt(tip,395,y+58,16,HAZEL)
 		var drop="金币 +40"
 		if row[2]>0:drop+="   木材 +%d"%row[2]
 		if row[3]>0:drop+="   布料 +%d"%row[3]
@@ -135,6 +138,7 @@ func gallery(g,book) -> void:
 		g.thumbnail(id,Rect2(x+10,y+12,79,79),Color.WHITE if owned else Color(1,1,1,.46))
 		g.txt(Home.NAMES[id],x+96,y+46,16,INK,true)
 		var caption="已摆放" if g.home.items[id]!=null else "在仓库"
+		if owned and g.home.item_level(id)>=0:caption="在"+Home.LEVELS[g.home.item_level(id)]
 		if not owned:caption="商店购买" if id<33 else "前往制作"
 		g.txt(caption,x+96,y+75,15,LEAF if owned else HAZEL)
 	g.btn("older",Rect2(569,696,54,49),"",sheet>0,false,"prev")

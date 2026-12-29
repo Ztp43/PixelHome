@@ -47,7 +47,9 @@ func rebuild(state: Array,layout=null) -> void:
 	grid.region=Rect2i(plan.bounds.position*2,plan.bounds.size*2)
 	grid.update()
 	grid.fill_solid_region(grid.region,true)
-	var occupied=Home.occupied(state)
+	var furniture=Home.occupied(state)
+	var occupied=plan.with_stairs(furniture)
+	if plan.has_stairs():obstacles.append(Rect2(plan.stair_rect()).grow(RADIUS))
 	for p in plan.tiles:
 		if occupied.has(p):continue
 		grid.set_point_solid(p*2,false)
@@ -60,7 +62,7 @@ func rebuild(state: Array,layout=null) -> void:
 		if state[id]!=null and Home.type_of(id)==0:
 			obstacles.append(Rect2(Home.rect(id,state[id])).grow(RADIUS))
 	var cell=Vector2i(at.floor())
-	if plan.passage(occupied,cell)!="":plan.passage(occupied)
+	if plan.passage(furniture,cell)!="":plan.passage(furniture)
 	if not walkable(at) or not plan.safe_cells.has(cell):
 		var best := INF
 		for p in plan.safe_cells:
@@ -101,6 +103,7 @@ func go_to(point: Vector2) -> String:
 	route.clear()
 	if not plan.tiles.has(Vector2i(point.floor())): return "请点击屋内的地面"
 	var target := Vector2i(point.floor())
+	if plan.has_stairs() and plan.stair_rect().has_point(target):return "点击楼梯或按 F 选楼层"
 	if grid.is_point_solid(target*2): return "这里有家具，换个落脚点吧"
 	# Retain sub-tile accuracy, except for clicks too close to a wall or a leg.
 	if not walkable(point):
