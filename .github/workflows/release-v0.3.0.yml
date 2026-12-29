@@ -1,0 +1,59 @@
+name: Package PixelHome v0.3.0 for Windows
+on:
+  push:
+    branches: [release/v0.3.0]
+permissions:
+  contents: write
+concurrency: pixelhome-release-v0.3.0
+jobs:
+  publish:
+    if: github.repository == 'Ztp43/PixelHome' && github.actor == 'Ztp43'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve the tested game data and the official Godot 4.8 Windows template
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 4 --retry-all-errors "https://raw.githubusercontent.com/Ztp43/PixelHome/$GITHUB_SHA/release-content.zip" -o release-content.zip
+          echo 'adeef1bf55cbb9ff43c8b8091df315e77b0a7512469b4669336ee100acd54d03  release-content.zip' | sha256sum -c -
+          curl -fLsS --retry 3 --retry-all-errors 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz' -o templates.zip
+          echo 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  templates.zip' | sha256sum -c -
+          unzip -q release-content.zip
+          unzip -p templates.zip templates/windows_release_x86_64.exe > PixelHome/PixelHome.exe
+          echo '582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb  PixelHome/PixelHome.exe' | sha256sum -c -
+          echo 'dc62a8791be7634cbd36368f65d9b0d22817644256cd5e09773fd4853bbe6a31  PixelHome/PixelHome.pck' | sha256sum -c -
+          python3 - <<'PY'
+          import pathlib, zipfile
+          with zipfile.ZipFile("PixelHome-v0.3.0-Windows-x64.zip", "w", compression=zipfile.ZIP_DEFLATED) as target:
+              for path in sorted(pathlib.Path("PixelHome").rglob("*")):
+                  if path.is_file():
+                      target.write(path)
+          PY
+          unzip -tq PixelHome-v0.3.0-Windows-x64.zip
+          sha256sum PixelHome-v0.3.0-Windows-x64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cat > notes.md <<'NOTES'
+          ## 在自己的小屋里添一间卧室
+          
+          在 Windows x64 上请下载 **PixelHome-v0.3.0-Windows-x64.zip**，完整解压后双击 **PixelHome.exe**，保留同目录下的 PixelHome.pck。无需安装 Godot 或注册账号，可离线游玩。
+          
+          - 按 **B** 框选扩建、划分房间、安装门窗和铺设地板。建造草稿可撤销，确认时一次结算。
+          - 用 **WASD** 移动，或点击地面自动绕过家具、穿过房门。按 **E** 与家具互动。
+          - 按 **Tab** 布置家具，按 **J** 查看每日委托、商店、手作与收藏图鉴。
+          - 新增三头身住户、昼夜窗景、局部灯光和室内墙体遮挡处理。
+          
+          ### 存档与兼容
+          存档位于 `%APPDATA%\PixelHome\saves`。首次升级时可读取 v0.1 和 v0.2 旧存档，新版首次保存写入独立的 `home_v3.json`，原文件保留。内院可预留，目前无法进入未购买的区域。
+          
+          [查看完整操作说明](https://github.com/Ztp43/PixelHome/blob/v0.3.0/使用说明.txt) · [源码与许可证](https://github.com/Ztp43/PixelHome/tree/v0.3.0)
+          NOTES
+      - name: Publish the verified Windows package against the source commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v0.3.0 --repo Ztp43/PixelHome --target b9a9c02febc1d891915f453b341a5cdd716be6f1 \
+            --title '像素家园 v0.3.0 · 筑梦家园' --notes-file notes.md \
+            PixelHome-v0.3.0-Windows-x64.zip SHA256SUMS.txt
