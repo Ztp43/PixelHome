@@ -1,0 +1,156 @@
+extends SceneTree
+const Home=preload("res://home.gd")
+const Plan=Home.Plan
+const Session=preload("res://building/build_session.gd")
+const Actor=preload("res://resident.gd")
+var failures=0
+func verify(ok:bool,title:String) -> void:
+	if not ok:
+		failures+=1
+		printerr("FAIL ",title)
+
+func _initialize() -> void:
+	var h=Home.new("")
+	h.book.money=200
+	var b=Session.new(h)
+	verify(b.edit("land",[Rect2i(10,10,2,2)])!="","no detached islands")
+	var area=Rect2i(9,3,6,5)
+	verify(b.edit("land",[area])=="" and b.expense==100,"charge only new cells")
+	verify(b.edit("land",[area])=="" and b.expense==100,"no duplicate")
+	var strip=[]
+	for y in range(3,8):strip.append(Vector3i(10,y,1))
+	b.edit("wall",strip)
+	verify(b.commit()!="" and b.plan.invalid_cells.size()==25,"sealed area")
+	verify(b.edit("door",[strip[2]],2)=="","door")
+	verify(b.edit("window",[Vector3i(15,5,1)],4)=="","window")
+	var cells=[]
+	var faces=[]
+	for x in range(10,15):
+		for y in range(3,8):cells.append(Vector2i(x,y))
+		for j in [3,8]:faces.append(Vector3i(x,j,0))
+	b.edit("floor",cells,1)
+	b.edit("paper",faces,1)
+	verify(b.expense==200 and b.balance==0 and h.book.money==200 and h.plan.tiles.size()==100,"daily budget")
+	b.undo()
+	verify(b.expense==180,"undo wallpaper")
+	b.undo(true)
+	verify(b.commit()=="" and h.book.money==0 and h.plan.tiles.size()==125,"atomic charge")
+	verify(b.commit()!="" and not h.undo() and h.book.money==0,"no double pay")
+	var actor=Actor.new(h.items,h.plan)
+	actor.at=Vector2(9.5,4.5)
+	actor.slide(Vector2(2,0))
+	verify(actor.at.x<10,"manual wall")
+	var goal=Vector2(13.2,3.5)
+	verify(actor.go_to(goal)=="" and actor.route.size()>1,"path around wall")
+	for j in 150:
+		var p=actor.at
+		actor.advance(.05)
+		verify(actor.clear_segment(p,actor.at),"no clipping through partition")
+	verify(actor.at.is_equal_approx(goal),"arrived")
+	verify(not h.place(6,[10,5,0]),"blocked doorway")
+	verify(not h.place(2,[9,5,0]),"no furniture through door")
+	b=Session.new(h)
+	b.edit("remove",strip)
+	b.edit("floor",cells,0)
+	b.edit("paper",faces,0)
+	b.edit("remove",[Vector3i(15,5,1)])
+	verify(b.refund==100 and b.commit()=="" and h.book.money==100,"full materials refund")
+	b=Session.new(h)
+	b.edit("remove",strip)
+	b.edit("remove",[Vector3i(0,4,1)])
+	verify(b.refund==0 and b.commit()=="" and h.book.money==100,"no refund of free window or air")
+	h=Home.new("")
+	b=Session.new(h)
+	b.edit("land",[Rect2i(-3,0,3,10)])
+	# Build a U-shaped wing and close its far edge, preserving a 3x3 void.
+	b.edit("land",[Rect2i(10,0,5,1)])
+	b.edit("land",[Rect2i(10,4,5,1)])
+	b.edit("land",[Rect2i(14,1,1,3)])
+	verify(b.commit()!="" and h.plan.tiles.size()==100,"insufficient funds")
+	verify(b.plan.kind(Vector3i(-3,4,1))==6 and b.plan.kind(Vector3i(0,4,1))==0,"migrate free window")
+	b.edit("land",[Rect2i(0,-2,10,2)])
+	verify(b.items[22]==[7,-2,0,1] and h.items[22]==[7,0,0,1],"wall art moves in draft")
+	h.book.money=500
+	verify(b.commit()=="" and not h.plan.tiles.has(Vector2i(12,2)),"courtyard")
+	actor=Actor.new(h.items,h.plan)
+	verify(actor.go_to(Vector2(12.5,2.5))!="","cannot enter void")
+	verify(actor.go_to(Vector2(-2.5,3.5))=="","negative coordinates")
+	var dir="user://building-%d/"%Time.get_ticks_usec()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(dir))
+	h.file=dir+"home_v3.json"
+	verify(h.persist(),"V3 save")
+	var readback=Home.new(h.file)
+	verify(readback.plan.snapshot()==h.plan.snapshot() and readback.items==h.items and readback.book.money==h.book.money,"V3 restore")
+	var v2=Home.new("")
+	v2.items[22]=[3,1,0]
+	v2.items[23]=[2,2,0]
+	v2.book.money=85
+	var old=JSON.stringify({"version":2,"items":v2.items,"collection":v2.book.snapshot()})
+	var file=FileAccess.open(dir+"home_v2.json",FileAccess.WRITE)
+	file.store_string(old)
+	file.close()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(h.file))
+	var migrated=Home.new(h.file)
+	verify(migrated.items[22]==[7,0,0,1] and migrated.book.money==85 and not migrated.locked,"V2 restore")
+	verify(migrated.persist() and FileAccess.get_file_as_string(dir+"home_v2.json")==old,"preserve original file")
+	migrated.file=dir+"home_v2.json/impossible.json"
+	b=Session.new(migrated)
+	b.edit("land",[Rect2i(10,0,1,1)])
+	verify(b.commit()!="" and migrated.book.money==85 and migrated.plan.tiles.size()==100,"disk failure rollback")
+	var old_layout=migrated.items.duplicate(true)
+	var old_progress=migrated.book.snapshot()
+	verify(not migrated.place(6,[5,5,0]) and migrated.items==old_layout and migrated.book.snapshot()==old_progress,"failed edit rolls back reward and item")
+	migrated.award(4)
+	verify(migrated.book.snapshot()==old_progress,"failed quest rolls back reward")
+	test_partitions()
+	print("BUILDING TESTS: ",failures," failures")
+	quit(failures)
+
+func test_partitions() -> void:
+	var h=Home.new("")
+	h.store_all()
+	h.book.money=1000
+	var b=Session.new(h)
+	var edges=[]
+	for x in range(3,7):
+		for y in [3,7]:edges.append(Vector3i(x,y,0))
+	for y in range(3,7):
+		for x in [3,7]:edges.append(Vector3i(x,y,1))
+	verify(b.edit("room",edges)=="" and b.expense==80 and b.commit()!="","box enclosed room")
+	b.edit("wall",edges)
+	verify(b.expense==80,"shared wall priced once")
+	var door=edges[0]
+	b.edit("door",[door],3)
+	var art=edges[1]
+	b.edit("paper",[art],2,1)
+	b.edit("paper",[art],5,2)
+	verify(b.plan.walls[art]==[1,2,5],"wall front and back")
+	b.edit("hang",[art],22)
+	verify(b.edit("window",[art],5)!="","no overwrite art")
+	b.edit("remove",[art])
+	verify(b.items[22]==null,"dismantle returns art")
+	b.undo()
+	verify(b.items[22]!=null and b.plan.walls[art]==[1,2,5],"undo returns finish and art")
+	verify(b.commit()=="" and h.book.money==884,"commit multi-design room")
+	b=Session.new(h)
+	b.edit("remove",edges)
+	verify(b.refund==116 and b.commit()=="" and h.book.money==1000,"round trip exact refund")
+	var free=Home.new("")
+	free.store_all()
+	free.place(6,[5,5,0])
+	free.place(7,[4,6,0])
+	free.place(8,[6,6,0])
+	free.place(10,[5,7,0])
+	verify(free.plan.passage(free.occupied(free.items))=="","isolated empty corner allowed")
+	var blocker=Session.new(free)
+	free.place(2,[1,1,0])
+	blocker=Session.new(free)
+	verify(blocker.edit("wall",[Vector3i(2,1,1)])!="","do not cut through furniture")
+	var p=Plan.new()
+	var data=p.snapshot()
+	data.walls.append([1,1,0,99,0,0])
+	verify(not p.restore(data),"invalid wall type")
+	p=Plan.new()
+	data=p.snapshot()
+	data.tiles.append([12,10,0])
+	verify(not p.restore(data),"disconnected exterior")

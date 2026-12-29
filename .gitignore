@@ -1,0 +1,5 @@
+.godot/
+*.tmp
+*.bak
+*.log
+export_credentials.cfg
