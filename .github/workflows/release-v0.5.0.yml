@@ -1,0 +1,87 @@
+name: Package PixelHome v0.5.0 for Windows
+on:
+  push:
+    branches: [release/v0.5.0]
+permissions:
+  contents: write
+concurrency: pixelhome-release-v0.5.0
+jobs:
+  publish:
+    if: github.repository == 'Ztp43/PixelHome' && github.actor == 'Ztp43'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify the game data and the unchanged Godot 4.8 Windows runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-VerifiedFile($url, $file, $sha) {
+            curl.exe -fsSL --retry 4 --retry-all-errors $url -o $file
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $file).Hash -ne $sha) { throw "Cannot verify $file" }
+          }
+          Get-VerifiedFile "https://raw.githubusercontent.com/Ztp43/PixelHome/$env:GITHUB_SHA/release-content.zip" 'release-content.zip' '8aa04caac96b9d395534817d2e65479b17740bdde2f5d9387386ab01294bb2aa'
+          Get-VerifiedFile 'https://github.com/Ztp43/PixelHome/releases/download/v0.3.0/PixelHome-v0.3.0-Windows-x64.zip' 'previous.zip' 'f15c8975093b09bd098b1ce788795ac15611c1a90bf1a0a510d807668fc68acf'
+          $previous = [IO.Compression.ZipFile]::OpenRead("$PWD/previous.zip")
+          try {
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($previous.GetEntry('PixelHome/PixelHome.exe'), "$PWD/PixelHome.exe")
+          } finally { $previous.Dispose() }
+          if ((Get-FileHash 'PixelHome.exe').Hash -ne '582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb') { throw 'Unexpected runtime' }
+
+      - name: Recreate the tested Windows ZIP and check its full SHA-256
+        shell: pwsh
+        run: |
+          $outName = 'PixelHome-v0.5.0-Windows-x64.zip'
+          $assets = [IO.Compression.ZipFile]::OpenRead("$PWD/release-content.zip")
+          $package = [IO.Compression.ZipFile]::Open("$PWD/$outName", 'Create', [Text.Encoding]::UTF8)
+          try {
+            foreach ($item in $assets.Entries) {
+              if ($item.Name -eq 'PixelHome.pck') {
+                $entry = $package.CreateEntry('PixelHome/PixelHome.exe')
+                $entry.LastWriteTime = $item.LastWriteTime
+                $stream = $entry.Open()
+                try {
+                  $runtime = [IO.File]::ReadAllBytes("$PWD/PixelHome.exe")
+                  $stream.Write($runtime, 0, $runtime.Length)
+                } finally { $stream.Dispose() }
+              }
+              $entry = $package.CreateEntry($item.FullName)
+              $entry.LastWriteTime = $item.LastWriteTime
+              $source = $item.Open()
+              $stream = $entry.Open()
+              try {
+                $data = [byte[]]::new($item.Length)
+                $source.ReadExactly($data, 0, $data.Length)
+                $stream.Write($data, 0, $data.Length)
+              } finally { $stream.Dispose(); $source.Dispose() }
+            }
+          } finally { $package.Dispose(); $assets.Dispose() }
+          $hash = (Get-FileHash $outName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Write-Output "$hash  $outName"
+          if ($hash -ne '85833d7994082e9e197d532fefe0312ae9c2523ee798b7c1da3239d89785ab18') { throw 'Windows package does not match the tested ZIP' }
+          "$hash  $outName" | Set-Content -Encoding ascii SHA256SUMS.txt
+
+      - name: Publish only the verified ZIP and checksum on the source tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/Ztp43/PixelHome/commits/main --jq .sha)" = '2df6d57f9ed5dbf35767933e99e513daf70623d5'
+          cat > notes.md <<'NOTES'
+          ## 欢迎来到溪桥镇
+
+          下载 **PixelHome-v0.5.0-Windows-x64.zip**，完整解压后打开 **PixelHome** 文件夹，双击 **PixelHome.exe**。请保留同目录的 PixelHome.pck。游戏支持离线游玩，无需安装 Godot。
+
+          - 家在晴川里银杏路 7 号。按 **M** 出门或回家，用 **WASD** 漫步，也可以点击建筑自动走到门口。
+          - 去家具商店挑选家具，在钟楼街接取委托，去手作工坊制作物品，或过桥到河畔书屋翻阅图鉴。
+          - 点击靠墙楼梯或按 **F** 选择楼层。二楼、阁楼和地下室可以分别扩建和布置。
+
+          ### 升级与存档
+
+          首次进入会尝试读取旧版存档并保留原文件。新版进度保存在 `%APPDATA%\PixelHome\saves\home_v5.json`。
+
+          [查看完整操作说明](https://github.com/Ztp43/PixelHome/blob/v0.5.0/使用说明.txt) · [源码与许可证](https://github.com/Ztp43/PixelHome/tree/v0.5.0)
+          NOTES
+          gh release create v0.5.0 --repo Ztp43/PixelHome --target 2df6d57f9ed5dbf35767933e99e513daf70623d5 \
+            --title '像素家园 v0.5.0 · 溪桥小镇' --notes-file notes.md --latest \
+            PixelHome-v0.5.0-Windows-x64.zip SHA256SUMS.txt
