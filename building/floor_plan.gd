@@ -13,6 +13,11 @@ var initial_size := SIZE
 const DIRS = [Vector2i.LEFT,Vector2i.RIGHT,Vector2i.UP,Vector2i.DOWN]
 const WALL = 1
 const DOORS = [2,3]
+# A single free street entrance belongs to the ground floor. It is separate
+# from billable interior doors, so the exterior remains a collision boundary.
+const ENTRY_TOOL = 7
+const DEFAULT_ENTRY = Vector3i(6,0,0)
+var entrance=null
 const WINDOWS = [4,5,6]
 # V3 tariff IDs are immutable. Added designs/prices get new IDs, never reprice an old one.
 const COST = [0,5,20,35,15,30,0]
@@ -89,7 +94,18 @@ func present(e:Vector3i) -> bool:
 	return border.has(e) or walls.has(e)
 
 func hangable(e:Vector3i) -> bool:
-	return present(e) and kind(e)<=1 and border.get(e,1)>0
+	return e!=entrance and present(e) and kind(e)<=1 and border.get(e,1)>0
+
+func entry_error(e:Vector3i) -> String:
+	if border.get(e,0)!=1:return "入户门只能装在左上或右上方可见的外墙"
+	if kind(e)!=0:return "请先移走这段墙上的窗户"
+	if base(e)==landing or stair_rect().has_point(base(e)):return "请避开楼梯和楼梯口"
+	# Never open onto an enclosed, unpurchased courtyard.
+	var outside=base(e)-normal(e)
+	while bounds.has_point(outside):
+		if tiles.has(outside):return "请选择直接临街的外墙"
+		outside-=normal(e)
+	return ""
 
 func segments() -> Array:
 	var result=border.keys()
@@ -163,6 +179,12 @@ func flood(start:Vector2i,occupied:Dictionary,structural:bool) -> Dictionary:
 func passage(occupied:Dictionary,from=null) -> String:
 	invalid_cells.clear()
 	safe_cells.clear()
+	if entrance!=null:
+		var error=entry_error(entrance)
+		if error!="":return error
+		if occupied.has(base(entrance)):
+			invalid_cells[base(entrance)]=true
+			return "请在入户门前留出一格空地"
 	if landing!=null:
 		if not tiles.has(landing) or occupied.has(landing):
 			invalid_cells[landing]=true
@@ -198,6 +220,9 @@ func passage(occupied:Dictionary,from=null) -> String:
 			visited[q]=true
 			covered[regions[q]]=true
 		if covered.size()==count:
+			if entrance!=null and not group.has(base(entrance)):
+				invalid_cells[base(entrance)]=true
+				return "通往入户门的路被挡住了"
 			safe_cells=group
 			return ""
 		if covered.size()>best.size():best=covered
@@ -207,6 +232,7 @@ func passage(occupied:Dictionary,from=null) -> String:
 
 func snapshot() -> Dictionary:
 	var data={"tiles":[],"walls":[]}
+	if entrance!=null:data.entrance=[entrance.x,entrance.y,entrance.z]
 	if landing!=null:
 		data.landing=[landing.x,landing.y]
 		data.stair=[uphill.x,uphill.y,support.x,support.y] if has_stairs() else []
@@ -260,10 +286,17 @@ func restore(data) -> bool:
 			if (row[5] if border[e]==1 else row[4])!=0:return false
 		elif not is_inside(e) or k==0:return false
 		walls[e]=[k,int(row[4]),int(row[5])]
+	entrance=null
+	if data.has("entrance"):
+		var e=data.entrance
+		if not valid_row(e,3) or int(e[2]) not in [0,1]:return false
+		entrance=Vector3i(e[0],e[1],e[2])
+		if entry_error(entrance)!="":return false
 	return true
 
 func copy():
 	var p=get_script().new(initial_size)
+	p.entrance=entrance
 	p.landing=landing
 	p.uphill=uphill
 	p.support=support

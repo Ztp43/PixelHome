@@ -117,7 +117,10 @@ func wall(g,plan:Plan,e:Vector3i,decor:int,state:Array) -> void:
 			g.draw_line(a-Vector2(0,3*f),b-Vector2(0,3*f),Color("ffd18c"),2*f)
 		return
 	var frame=[0,0,1,2,3,4,5][k]
-	if k in Plan.DOORS:
+	if e==plan.entrance:
+		frame=g.entrance.frame()
+		g.entrance.opening(g,e,at)
+	elif k in Plan.DOORS:
 		var openness=door_motion.get(e,0.0)
 		if openness>.7:frame+=5
 		elif openness>.15:frame+=10
@@ -139,6 +142,7 @@ func wall(g,plan:Plan,e:Vector3i,decor:int,state:Array) -> void:
 		mult.a=.14
 	var dest=Rect2(at-Vector2(24,141)*f,Vector2(48,150)*f)
 	g.draw_texture_rect_region(WALLS,dest,Rect2((design*2+e.z)*96,frame*300,96,300),mult)
+	if e==plan.entrance:g.entrance.plaque(g,e,at)
 	if ext>0 and g.home.level in [2,3]:
 		var beam=Color("88543b") if g.home.level==2 else Color("736174")
 		var cap=Vector2(0,118*f)

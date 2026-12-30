@@ -32,7 +32,7 @@ func _init(h) -> void:
 
 func variants() -> Array:
 	match KEYS[tool]:
-		"door":return [2,3]
+		"door":return [2,3,Plan.ENTRY_TOOL] if session.home.level==0 else [2,3]
 		"window":return [4,5]
 		"floor","paper":return [0,1,2,3,4,5]
 		"hang":return [22,23,24,25]
@@ -42,7 +42,7 @@ func cost(v:int) -> int:
 	match KEYS[tool]:
 		"land":return Plan.LAND
 		"wall","room":return Plan.COST[1]
-		"door","window":return Plan.COST[v]
+		"door","window":return 0 if v==Plan.ENTRY_TOOL else Plan.COST[v]
 		"floor":return Plan.TILE[v]
 		"paper":return Plan.PAPER[v]
 	return 0
@@ -53,6 +53,19 @@ func nearest_edge(uv:Vector2) -> Vector3i:
 		return Vector3i(floori(uv.x),roundi(uv.y),0)
 	face=1 if uv.x>=round(uv.x) else 2
 	return Vector3i(roundi(uv.x),floori(uv.y),1)
+
+func targets_at(g,point:Vector2) -> Array:
+	if KEYS[tool]=="door" and design==Plan.ENTRY_TOOL:
+		# Match the sloping silhouette used in walking mode.
+		var pick=null
+		var depth=-INF
+		for e in session.plan.border:
+			if session.plan.border[e]!=1 or e.x+e.y<=depth:continue
+			if g.entrance.hit(g,e,point):
+				pick=e
+				depth=e.x+e.y
+		if pick!=null:return [pick]
+	return targets(g.unproject(point))
 
 func targets(uv:Vector2) -> Array:
 	var p=Vector2i(uv.floor())
@@ -101,6 +114,13 @@ func overlay(g) -> void:
 	if overview:return
 	for cell in plan.invalid_cells:g.diamond(Rect2i(cell,Vector2i.ONE),Color("ef554ea6"),Color("a33c26"))
 	var key=KEYS[tool]
+	var slots={}
+	if key=="door" and design==Plan.ENTRY_TOOL:
+		var reachable=session.entrance_cells()
+		for edge in plan.border:
+			if reachable.has(Plan.base(edge)) and plan.entry_error(edge)=="" and session.hanger(edge)<0:
+				slots[edge]=true
+				stroke(g,edge,Color("61cd8e"),5)
 	if key=="land":
 		var grid={}
 		for p in plan.border:
@@ -111,8 +131,7 @@ func overlay(g) -> void:
 				if not plan.tiles.has(q):grid[q]=true
 		for q in grid:g.diamond(Rect2i(q,Vector2i.ONE),Color("fffcdd26"),Color("67895a40"))
 	if not g.on_stage(g.mouse):return
-	var uv=g.unproject(g.mouse)
-	pending=targets(uv)
+	pending=targets_at(g,g.mouse)
 	if pending.is_empty():return
 	var green=Color("378965")
 	var red=Color("c34d3b")
@@ -128,6 +147,14 @@ func overlay(g) -> void:
 			g.diamond(Rect2i(v,Vector2i.ONE),Color("c2e593a0"),green if plan.tiles.has(v) else red)
 		else:
 			var e=v[0] if v is Array else v
+			if key=="door" and design==Plan.ENTRY_TOOL:
+				var ok=slots.has(e)
+				if ok and plan.entrance!=e:
+					var at=g.project(Plan.midpoint(e))
+					var r=Rect2(at-Vector2(24,141)*g.scale_room,Vector2(48,150)*g.scale_room)
+					g.draw_texture_rect_region(g.house.WALLS,r,Rect2(e.z*96,600,96,300),Color(1,1,1,.83))
+				stroke(g,e,green if ok else red,6)
+				continue
 			stroke(g,e,Color("fffbcd"),10)
 			stroke(g,e,red if key=="remove" else green,5)
 			if key=="paper":
@@ -162,6 +189,10 @@ func render(g) -> void:
 			if key=="hang":
 				g.thumbnail(v,Rect2(r.position+Vector2(32,5),Vector2(42,37)))
 				caption=h.NAMES[v]
+			elif key=="door" and v==Plan.ENTRY_TOOL:
+				g.draw_texture_rect(g.HOUSE,Rect2(r.position+Vector2(11,5),Vector2(35,35)),false)
+				g.txt("免费",r.position.x+49,r.position.y+28,15,g.PAPER if v==design else g.LEAF,true)
+				caption="入户门"
 			elif key in ["floor","paper"]:
 				if key=="floor":
 					g.draw_texture_rect_region(g.house.BOARDS,Rect2(r.position+Vector2(21,5),Vector2(64,32)),Rect2(0,68*v,132,68))
@@ -175,6 +206,9 @@ func render(g) -> void:
 				g.txt("%d 金"%cost(v),r.position.x+15,r.position.y+29,16,g.PAPER if v==design else g.HAZEL,true,r.size.x-12)
 				caption=["木门","玻璃门","木格窗","落地窗"][v-2]
 			g.txt(caption,r.position.x,r.position.y+60,16,g.PAPER if v==design else g.INK,true,r.size.x)
+		if key=="door" and h.level==0:
+			g.txt("入户门只设一扇，选中后点击绿线",1054,479,16,g.LEAF,true)
+			g.txt("或上方墙面移位。门前需留一格空地。",1054,506,16,g.HAZEL)
 	else:
 		var notes={
 			"land":["新增土地自动铺好地板和外墙。","确认后永久保留，无法退地。","重复框选已购地块不会扣费。"],
@@ -205,7 +239,8 @@ func render(g) -> void:
 	g.btn("plus",Rect2(930,36,48,45),"",true,false,"plus")
 	g.panel(Rect2(29,805,972,66),g.PAPER,19,g.LINE,2,4)
 	g.txt("完整预览" if overview else LABELS[tool],47,846,20,g.LEAF,true,106)
-	g.txt("点击上方「返回编辑」继续施工" if overview else HELP[tool],170,846,17,g.INK)
+	var help="点击绿线或上方的墙面，移动一楼入户门" if key=="door" and design==Plan.ENTRY_TOOL else HELP[tool]
+	g.txt("点击上方「返回编辑」继续施工" if overview else help,170,846,17,g.INK)
 	g.txt("滚轮缩放   ·   右键拖动",736,846,16,g.HAZEL)
 	if g.message!="":
 		g.panel(Rect2(218,724,591,52),g.INK,14)
@@ -299,7 +334,7 @@ func input(g,e:InputEvent) -> void:
 			g.message=""
 		elif dragging:
 			if g.on_stage(e.position):
-				var edges=targets(g.unproject(e.position))
+				var edges=targets_at(g,e.position)
 				var err=session.edit(KEYS[tool],edges,design,face)
 				if err!="":g.notify(err)
 				elif KEYS[tool]=="paper":

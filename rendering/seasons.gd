@@ -76,7 +76,7 @@ func tree(g,x:float,y:float,scale:float,c:Color,n:float) -> void:
 			disk(g,a-2*scale,b-6*scale,(item[2]-2)*scale,c)
 			for j in 4:g.draw_rect(Rect2(a-13*scale+j*7*scale,b-11+(j%3)*4,5*scale,3*scale),c.lightened(.2))
 
-func background(g) -> void:
+func background(g,with_particles:=true) -> void:
 	var n=g.house.night
 	var top=blend(Color(TOP[season]),Color("333659"),n)
 	var sky=blend(Color(SKY[season]),Color("816e8d"),n)
@@ -133,7 +133,7 @@ func background(g) -> void:
 		tree(g,p.x,p.y,.71+fposmod(p.x,.33),leaves,n)
 	# Distant landscape fades into a pale central clearing behind the house.
 	g.draw_texture_rect(g.house.GLOW,Rect2(-623,-291,2220,1630),false,Color("fff8dcac") if n<.5 else Color("c0c6ed42"))
-	particles(g,1040)
+	if with_particles:particles(g,1040)
 
 func particles(g,width:int) -> void:
 	for i in range(140 if weather>=2 else 32):
@@ -147,6 +147,7 @@ func particles(g,width:int) -> void:
 			g.draw_rect(Rect2(x,y,3+i%5,4),c)
 
 func window(g,e:Vector3i,at:Vector2,k:int) -> void:
+	g.street.pane(g,e,at,k)
 	var f=g.scale_room
 	var sign_x=-1 if e.z==1 else 1
 	var seed=e.x*83+e.y*67

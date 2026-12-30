@@ -69,7 +69,7 @@ func expand(area:Rect2i) -> String:
 	var dests={}
 	for e in old:
 		if plan.border.has(e):continue
-		var attached=plan.walls.has(e) or hanger(e)>=0
+		var attached=plan.walls.has(e) or hanger(e)>=0 or e==plan.entrance
 		if not attached:continue
 		var dir=Plan.normal(e)*(-old[e])
 		var step=Vector3i(dir.x,dir.y,0)
@@ -80,6 +80,7 @@ func expand(area:Rect2i) -> String:
 		dests[dest]=e
 	for dest in dests:
 		var e=dests[dest]
+		if plan.entrance==e:plan.entrance=dest
 		var id=hanger(e)
 		if id>=0:items[id]=Plan.anchor(dest,items[id][-1])
 		if plan.walls.has(e):
@@ -92,11 +93,25 @@ func hanger(e:Vector3i) -> int:
 		if items[i]!=null and Plan.hanging(items[i])==e:return i
 	return -1
 
+func entrance_cells() -> Dictionary:
+	var solid=plan.with_stairs(home.occupied(items))
+	return plan.flood(plan.landing,solid,false)
+
 func change_edge(e:Vector3i,tool:String,design:int,face:int) -> String:
 	var ext=plan.border.has(e)
 	if not ext and not plan.is_inside(e):return "请选择已购地面上的格边"
 	var row=plan.walls.get(e,[0,0,0]).duplicate()
 	var id=hanger(e)
+	if tool=="door" and design==Plan.ENTRY_TOOL:
+		if home.level!=0:return "入户门只设在一楼"
+		var issue=plan.entry_error(e)
+		if issue!="":return issue
+		if id>=0:return "请先取下墙上的挂饰"
+		if not entrance_cells().has(Plan.base(e)):return "请先移开家具，留出到门口的通路"
+		plan.entrance=e
+		return ""
+	if e==plan.entrance and tool in ["door","window","remove","hang"]:
+		return "请选择「房门」中的入户门，将它移到另一段外墙"
 	match tool:
 		"wall","room":
 			if ext or row[0]!=0:return ""
@@ -146,6 +161,7 @@ func edit(tool:String,targets:Array,design:=0,face:=1) -> String:
 				else:problem=change_edge(v,tool,design,face)
 		if problem!="":break
 	if problem=="":problem=plan.stair_error()
+	if problem=="" and plan.entrance!=null:problem=plan.entry_error(plan.entrance)
 	if problem=="":
 		for id in items.size():
 			if items[id]!=null:
@@ -153,7 +169,7 @@ func edit(tool:String,targets:Array,design:=0,face:=1) -> String:
 				if problem!="":
 					problem=home.NAMES[id]+" · "+problem
 					break
-	if problem!="" or (plan.tiles==prior[0].tiles and plan.walls==prior[0].walls and items==prior[1]):
+	if problem!="" or (plan.entrance==prior[0].entrance and plan.tiles==prior[0].tiles and plan.walls==prior[0].walls and items==prior[1]):
 		plan=prior[0]
 		items=prior[1]
 		return problem

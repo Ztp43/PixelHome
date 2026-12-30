@@ -3,7 +3,9 @@ const Home = preload("res://home.gd")
 const Plan=Home.Plan
 const Builder=preload("res://ui/build_panel.gd")
 var seasons=preload("res://rendering/seasons.gd").new()
+var street=preload("res://rendering/street.gd").new()
 var town=preload("res://ui/town.gd").new()
+var entrance=preload("res://ui/entrance.gd").new()
 var house=preload("res://rendering/house_renderer.gd").new()
 var builder:Builder
 const Stairs=preload("res://rendering/stairs.gd")
@@ -96,6 +98,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and player!=null:
+		entrance.cancel()
 		if town.visible:town.stop()
 		if not floors.in_flight():floors.walking_to=-1
 		else:floors.cancel_ascent()
@@ -123,6 +126,8 @@ func tick_player(delta: float) -> void:
 	var before := player.at
 	var changed=floors.in_flight() or player.advance(delta)
 	floors.tick(self,delta)
+	if entrance.tick(self,delta):changed=true
+	if town.visible:return
 	home.resident_cell=Vector2i(player.at.floor())
 	var arrived=action.tick(delta)
 	if arrived>=0:
@@ -147,6 +152,7 @@ func mode(walk: bool) -> void:
 	home.resident_cell=Vector2i(player.at.floor())
 
 func travel_to(at: Vector2) -> void:
+	entrance.cancel()
 	floors.stop()
 	action.cancel()
 	message=""
@@ -155,6 +161,7 @@ func travel_to(at: Vector2) -> void:
 	queue_redraw()
 
 func use_object(id: int) -> void:
+	entrance.cancel()
 	floors.stop()
 	message=""
 	var problem=action.start(id,home.items)
@@ -163,9 +170,17 @@ func use_object(id: int) -> void:
 
 func use_nearest() -> void:
 	floors.stop()
+	if entrance.approaching or entrance.returning:
+		entrance.cancel()
+		player.stop()
+		queue_redraw()
+		return
 	if action.active>=0 or action.pending>=0:
 		action.cancel()
 		queue_redraw()
+		return
+	if entrance.nearby(self):
+		entrance.leave(self)
 		return
 	var id=action.nearest(home.items)
 	if id>=0:use_object(id)
@@ -235,6 +250,7 @@ func draw_route() -> void:
 	draw_set_transform(Vector2.ZERO)
 
 func player_feet() -> Vector2:
+	if entrance.progress>0:return entrance.feet(self)
 	return Stairs.feet(self,home.plan,floors.progress) if floors.in_flight() else project(player.at)
 
 func draw_player() -> void:
@@ -326,7 +342,10 @@ func btn(key: String, r: Rect2, title: String="", enabled:=true, active:=false, 
 	if title!="": txt(title,r.position.x,r.get_center().y+6,17,fg,true,r.size.x)
 
 func background() -> void:
-	seasons.background(self)
+	if builder!=null and not builder.overview:
+		seasons.background(self)
+	else:
+		street.render(self)
 
 func project(uv: Vector2, z:=0.0) -> Vector2:
 	return origin+Vector2((uv.x-uv.y)*32,(uv.x+uv.y)*16-z)*scale_room
@@ -388,6 +407,9 @@ func sprite_at(id: int,row: Array,state: Array,ghost: bool,valid: bool,hilite: b
 func pick(at: Vector2) -> int:
 	for k in range(top_hits.size()-1,-1,-1):
 		var info=top_hits[k]
+		if info[0]==Home.ENTRY:
+			if strolling and entrance.hit(self,info[1],at):return Home.ENTRY
+			continue
 		if info[0]==Home.STAIR:
 			if strolling and Stairs.hit(self,home.plan,at):return Home.STAIR
 			continue
@@ -477,7 +499,12 @@ func room_view() -> void:
 	if action.active in Activities.BOOKS:draw_book()
 	if strolling and not journal.visible and not floors.in_flight() and on_stage(mouse):
 		var pointed=pick(mouse)
-		if pointed==Home.STAIR:
+		if pointed==Home.ENTRY:
+			var cap=project(Plan.midpoint(home.plan.entrance),124)
+			var tip=Vector2(clampf(cap.x-90,12,830),maxf(96,cap.y-47))
+			panel(Rect2(tip,Vector2(180,37)),LEAF,12,PAPER,1,3)
+			txt("入户门  ·  去溪桥镇",tip.x,tip.y+25,16,PAPER,true,180)
+		elif pointed==Home.STAIR:
 			var tip=Vector2(clampf(mouse.x-69,12,872),maxf(96,mouse.y-59))
 			panel(Rect2(tip,Vector2(138,37)),LEAF,12,PAPER,1,3)
 			txt("上下楼  ·  F",tip.x,tip.y+25,16,PAPER,true,138)
@@ -620,7 +647,10 @@ func hud() -> void:
 			panel(Rect2(280+i*37,822,32,33),LEAF if held else PALE,7,LEAF,1)
 			txt(letter,280+i*37,845,17,PAPER if held else LEAF,true,32)
 		txt("移动",436,846,18,INK,true)
-		txt("点地行走  ·  点家具或按 E 互动  ·  Tab 布置",487,846,17,HAZEL,false,499)
+		var hint="点地行走  ·  点家具或按 E 互动  ·  Tab 布置"
+		if entrance.approaching:hint="前往溪桥镇  ·  按 Esc 或右键取消"
+		elif entrance.nearby(self):hint="入户门  ·  按 E 出门去溪桥镇"
+		txt(hint,487,846,17,HAZEL,false,499)
 	elif selected<0:
 		txt("拖动家具布置小屋",282,846,19,INK,true)
 		txt("滚轮缩放   ·   右键拖动画面   ·   点击家具编辑",477,845,17,HAZEL,false,501)
@@ -653,7 +683,7 @@ func help_screen() -> void:
 	btn("close",Rect2(975,196,47,46),"",true,false,"close")
 	var lines=[
 		["漫步","WASD 移动，或左键点地面、地毯自动绕路。"],
-		["小镇","M 出门或回家，点建筑前往，门口按 E 进入。"],
+		["小镇","点一楼入户门或靠近按 E 出门，M 快速往返。"],
 		["互动","点座椅、床、书柜或电视。E 使用附近家具或起身。"],
 		["家园手册","按 J 查看日常、购买、手作和图鉴。"],
 		["布置","按 Tab 切换模式。选仓库物品自动进入布置。"],
@@ -705,6 +735,7 @@ func on_stage(at: Vector2) -> bool:
 	return Rect2(0,94,1020,707).has_point(at)
 
 func reset_interaction() -> void:
+	entrance.cancel()
 	floors.stop()
 	selected=-1
 	pressed=-1
@@ -761,7 +792,9 @@ func fit_house() -> void:
 		lo=lo.min(mid-Vector2(37,152))
 		hi=hi.max(mid+Vector2(37,34))
 	var extent=hi-lo
-	zoom=clampf(minf(963.0/extent.x,674.0/extent.y)/1.41,.12,1.42 if home.level!=0 else 1.0)
+	# Leave a visible pavement around the house. Keep the construction workspace.
+	var frame=Vector2(963,674) if builder!=null else Vector2(818,580)
+	zoom=clampf(minf(frame.x/extent.x,frame.y/extent.y)/1.41,.12,1.32 if home.level!=0 else .87)
 	if builder!=null:zoom=minf(zoom,.98)*.74 if builder.tool==0 else zoom*.93
 	pan=(Vector2(0,100)-(hi+lo)*.5)*scale_room
 	queue_redraw()
@@ -901,6 +934,7 @@ func _input(e: InputEvent) -> void:
 				player.key(key,false)
 			elif not e.echo and not help_open and not confirm_empty and pressed<0 and not e.ctrl_pressed and not e.alt_pressed:
 				if not strolling:mode(true)
+				entrance.cancel()
 				floors.stop()
 				action.cancel()
 				player.key(key,true)
@@ -944,7 +978,7 @@ func _input(e: InputEvent) -> void:
 		under_mouse=pointing
 		queue_redraw()
 	var over_stairs=pointing==Home.STAIR
-	mouse_default_cursor_shape=CURSOR_POINTING_HAND if hit!="" or over_stairs or (pointing>=0 and (not strolling or Activities.ACTIONS.has(pointing))) else CURSOR_ARROW
+	mouse_default_cursor_shape=CURSOR_POINTING_HAND if hit!="" or over_stairs or pointing==Home.ENTRY or (pointing>=0 and (not strolling or Activities.ACTIONS.has(pointing))) else CURSOR_ARROW
 	if e is InputEventMouseMotion:
 		if panning:
 			move_camera(e.relative)
@@ -990,7 +1024,8 @@ func _input(e: InputEvent) -> void:
 		trigger(hit)
 	elif on_stage(mouse):
 		if strolling:
-			if over_stairs:trigger("floors")
+			if pointing==Home.ENTRY:entrance.leave(self)
+			elif over_stairs:trigger("floors")
 			elif Activities.ACTIONS.has(pointing):use_object(pointing)
 			else:travel_to(mouse)
 		elif moving:
@@ -1025,7 +1060,8 @@ func test_ui() -> void:
 	var output = OS.get_environment("PIXEL_TEST_DIR")
 	if output!="" and DisplayServer.get_name()!="headless":
 		get_viewport().get_texture().get_image().save_png(output+"/home.png")
-	var failures := 0
+	var failures := await test_street(output)
+	failures+=await test_entrance(output)
 	var first=home.items.duplicate(true)
 	var start=player.at
 	var goal=Vector2(5.25,8.15)
@@ -1124,6 +1160,99 @@ func test_ui() -> void:
 	print("UI TESTS: ",failures," failures")
 	get_tree().quit(failures)
 
+func test_street(output:String) -> int:
+	var snapshot=home.snapshot().duplicate(true)
+	var here=player.at
+	var camera=[pan,zoom]
+	var phase=seasons.phase
+	var failures=0
+	for i in 4:
+		seasons.set_preview(i,self)
+		seasons.phase=4.25*i
+		await example_frame(output,"street-"+str(i))
+		if town.visible or not buttons.has("town") or home.snapshot()!=snapshot:failures+=1
+	seasons.set_preview(0,self)
+	# Click outside the house. The street is scenery, never a second walking grid.
+	var pavement=project(Vector2(-2,8))
+	test_click(pavement,true)
+	test_click(pavement,false)
+	if town.visible or not player.route.is_empty() or player.at!=here:failures+=1
+	message=""
+	mouse=ROOM_CENTER
+	change_zoom(-1.0)
+	await example_frame(output,"street-overview")
+	change_zoom(1.8)
+	move_camera(Vector2(240,260))
+	await example_frame(output,"street-window")
+	fit_house()
+	seasons.phase=phase
+	seasons.set_preview(-1,self)
+	if [pan,zoom]!=camera or home.snapshot()!=snapshot:failures+=1
+	print("STREET VIEW UI TESTS: ",failures," failures")
+	return failures
+
+func test_entrance(output:String) -> int:
+	var failures=0
+	var saved=home.snapshot().duplicate(true)
+	var here=player.at
+	var facing=player.facing
+	seasons.set_preview(0,self)
+	var e=home.plan.entrance
+	var point=project(Plan.midpoint(e),72)
+	mouse=point
+	await example_frame(output,"front-door")
+	if pick(point)!=Home.ENTRY:return 1
+	test_click(point,true)
+	test_click(point,false)
+	if town.visible or not entrance.approaching or player.route.is_empty():failures+=1
+	tick_player(.08)
+	test_key(KEY_A,true)
+	test_key(KEY_A,false)
+	if entrance.approaching or town.visible:failures+=1
+	test_click(point,true)
+	test_click(point,false)
+	mouse=Vector2.ZERO
+	for j in 180:
+		tick_player(.05)
+		if entrance.progress>.41:break
+	if entrance.frame()!=7 or not entrance.nearby(self):failures+=1
+	await example_frame(output,"opening-door")
+	test_key(KEY_ESCAPE,true)
+	if town.visible or entrance.approaching or entrance.progress>0:failures+=1
+	test_key(KEY_E,true)
+	for j in 25:
+		tick_player(.05)
+		if town.visible:break
+	if not town.visible or town.nearby()!=0:return failures+1
+	await example_frame(output,"door-outside")
+	test_key(KEY_E,true)
+	if town.visible or not entrance.returning:failures+=1
+	for j in 18:tick_player(.05)
+	if player.at!=entrance.step(e) or entrance.progress>0 or saved!=home.snapshot():failures+=1
+	test_key(KEY_B,true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["tool3"].get_center(),true)
+	await RenderingServer.frame_post_draw
+	test_click(buttons["style7"].get_center(),true)
+	await example_frame(output,"door-builder")
+	var other=project(Vector2(0,7.5),62)
+	test_click(other,true)
+	test_click(other,false)
+	if builder.session.plan.entrance!=Vector3i(0,7,1):failures+=1
+	test_key(KEY_ENTER,true)
+	if builder!=null or home.plan.entrance!=Vector3i(0,7,1) or home.book.money!=saved.collection.money:failures+=1
+	await example_frame(output,"door-left")
+	if pick(project(Vector2(0,7.5),79))!=Home.ENTRY:failures+=1
+	player.at=here
+	player.facing=facing
+	home.resident_cell=Vector2i(here.floor())
+	mouse=Vector2.ZERO
+	message=""
+	seasons.set_preview(-1,self)
+	await RenderingServer.frame_post_draw
+	print("ENTRANCE UI TESTS: ",failures," failures")
+	return failures
+
 func example_frame(output: String, label: String) -> void:
 	queue_redraw()
 	await RenderingServer.frame_post_draw
@@ -1135,7 +1264,9 @@ func test_life(output: String) -> int:
 	mode(true)
 	tab=0
 	page=0
-	home.place(5,[6,0,0])
+	if not home.place(5,[6,0,0]):
+		printerr("Unable to place TV in the cleared space beside the cabinet")
+		return failures+1
 	await example_frame(output,"layout")
 	test_key(KEY_J,true)
 	await example_frame(output,"todo")
@@ -1193,6 +1324,7 @@ func test_construction(output:String) -> int:
 	var failures=0
 	home.plan=Plan.new()
 	home.plan.landing=Home.DEFAULT_STAIRS
+	home.plan.entrance=Plan.DEFAULT_ENTRY
 	home.items=Home.new("").items
 	home.book.money=200
 	player.at=Vector2(5.98,4.47)
@@ -1216,7 +1348,7 @@ func test_construction(output:String) -> int:
 	test_click(buttons["tool3"].get_center(),true)
 	test_drag_uv(Vector2(6.5,0),Vector2(6.5,0))
 	test_click(buttons["tool4"].get_center(),true)
-	test_drag_uv(Vector2(6.5,-4.99),Vector2(6.5,-4.99))
+	test_drag_uv(Vector2(8.5,-4.99),Vector2(8.5,-4.99))
 	test_click(buttons["tool5"].get_center(),true)
 	await example_frame(output,"floor")
 	test_click(buttons["style3"].get_center(),true)

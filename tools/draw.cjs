@@ -233,7 +233,11 @@ function furniture(id){
   plant(3,1,46,.55);break
  }
 }
-require('./town.cjs')({start,png,dot,shade});
+// Share the seasonal palette and vegetation between town and indoor views.
+const outdoors=require('./town.cjs')
+outdoors({start,png,dot,shade},true);
+if(process.argv.includes('--street')) process.exit(0);
+outdoors({start,png,dot,shade});
 if(process.argv.includes('--town')) process.exit(0);
 detail=2;
 start(192*8,192*18,0,0);

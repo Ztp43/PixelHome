@@ -11,6 +11,7 @@ var data:Dictionary=JSON.parse_string(FileAccess.get_file_as_string("res://art/t
 var streets:Plan
 var walker:Resident
 var visible=false
+var via_entrance=false
 var target=-1
 var hint=""
 var hint_time=0.0
@@ -53,9 +54,10 @@ func address(i:int) -> String:
 	var place=data.places[i]
 	return "%s %d 号"%[place.street,place.number]
 
-func open(g) -> void:
+func open(g,through_door:=false) -> void:
 	if walker==null:build_streets()
 	g.mode(true)
+	via_entrance=through_door
 	visible=true
 	walker.at=doors[0]
 	walker.facing=1
@@ -72,6 +74,8 @@ func stop() -> void:
 func close(g) -> void:
 	stop()
 	visible=false
+	if via_entrance and g.strolling and g.action.pending<0:g.entrance.arrive(g)
+	via_entrance=false
 	g.hover=""
 	g.buttons.clear()
 	g.mouse_default_cursor_shape=Control.CURSOR_ARROW

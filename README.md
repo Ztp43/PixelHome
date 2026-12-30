@@ -1,8 +1,16 @@
 # 像素家园 | PixelHome
 
-《溪桥小镇》v0.5.0 从晴川里银杏路 7 号的红瓦小屋开始。布置 36 款家具与摆件，在四个楼层间穿行，沿街逛店或过桥去书屋。进度保存在本机，可完全离线游玩。
+《银杏路七号》v0.5.2 从晴川里银杏路 7 号的红瓦小屋开始。布置 36 款家具与摆件，在四个楼层间穿行，沿街逛店或过桥去书屋。进度保存在本机，可完全离线游玩。
 
 **[GitHub 已发布版本](https://github.com/Ztp43/PixelHome/releases/latest)** · [操作说明](使用说明.txt)
+
+![从屋内看到银杏路的店铺、路灯和行人](docs/screenshots/street.png)
+
+一楼挂钟和风景画之间有扇带 7 号门牌的绿色玻璃门。点击门，或走近后按 **E**，小人会走到门口，开门上街。途中可用 WASD、Esc 或右键中止。经由这扇门出发，回家时会从门口走进屋内。
+
+在一楼按 **B**，选「房门」→「入户门」，点击绿线或上方的墙面即可免费移门，确认建造后生效。旧存档优先保留家具、楼梯和窗户，自动寻找可达的空墙。若一楼没有合适的墙面，仍可按 **M** 出门，清出位置后再安装。
+
+站在屋里也能看见银杏路。窗外有人散步，街角的店铺入夜亮灯，行道树跟着季节换色。滚轮可拉近看窗景或拉远看街区，按 **0** 恢复默认视角。室内看到的店面和行人是景物，按 **M** 出门后可以沿街探索。建造时暂时简化背景，点「查看完整房屋」可预览新户型与周边街道。
 
 ![溪桥镇晴川里，喷泉北侧的红瓦小楼是你的家](docs/screenshots/town.png)
 
@@ -57,6 +65,7 @@ godot --headless --path . --script res://tests/test_building.gd
 godot --headless --path . --script res://tests/test_floors.gd
 godot --headless --path . --script res://tests/test_stairs.gd
 godot --headless --path . --script res://tests/test_town.gd
+godot --headless --path . --script res://tests/test_entrance.gd
 godot --path . --resolution 1440x900 -- --test-ui
 New-Item -ItemType Directory -Force -Path ../release/PixelHome
 godot --headless --path . --export-release Windows ../release/PixelHome/PixelHome.exe
@@ -66,7 +75,10 @@ godot --headless --path . --export-release Windows ../release/PixelHome/PixelHom
 
 ## 修改游戏
 
-- ui/town.gd 沿用室内的寻路和角色动画。地图与道路均读取 art/town.json。修改街道或建筑后运行 `node tools/draw.cjs --town`，重新生成 art/town.png 四季图集。Windows 导出预设中包含地图数据。
+- ui/entrance.gd 负责入户门的点击、寻路与进出动画。一楼户型在可选字段 entrance 中保存门所在的格边。入户门保持外墙碰撞，走到门前后才切换小镇场景。手动移门沿用建造草稿、撤销和结算逻辑。
+
+- rendering/street.gd 在室内场景下按当前楼层的外接矩形绘制街区。街区和窗景共用 art/street.png 图集。可运行 `node tools/draw.cjs --street` 单独重绘。
+- ui/town.gd 沿用室内的寻路和角色动画。地图与道路均读取 art/town.json。修改街道或建筑后运行 `node tools/draw.cjs --town`，重新生成街景和小镇四季图集。Windows 导出预设中包含地图数据。
 
 - home.gd 管理家具目录、初始布局、摆放校验、遮挡顺序、历史记录和存档。保留 v1/v2 编号与归属，兼容 v3 的可变户型及墙段坐标。v4 保存每层独立的建筑、楼梯和家具布置，跨楼层检查重复物品。v5 增加楼梯朝向和支撑墙方位。
 - building/floor_plan.gd 按格与格边保存建筑数据。格边起点为 (x,y)，轴 0 沿 x，轴 1 沿 y。墙段记录结构和正反两侧饰面。v3 的价格编号不可改价，未来新价应分配新编号，以保存旧建材的实际成本。

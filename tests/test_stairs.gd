@@ -75,6 +75,10 @@ func test_obstacles() -> void:
 	var before=plan.snapshot()
 	check(h.move_stairs(Vector2i(5,5))!="" and plan.snapshot()==before,"no free-standing flight")
 	h.store_all()
+	check(h.stair_options(plan,h.items,Vector2i(4,0)).size()==1,"do not run steps through street entrance")
+	var relocate=Session.new(h)
+	check(relocate.edit("door",[Vector3i(9,0,0)],Plan.ENTRY_TOOL)=="" and relocate.commit()=="","move front door before rotating stairs")
+	plan=h.plan
 	for entry_cell in [Vector2i(9,9),Vector2i(4,0)]:
 		var options=h.stair_options(plan,h.items,entry_cell)
 		check(options.size()==2,"two orientations available at "+str(entry_cell))
@@ -151,6 +155,7 @@ func test_migration() -> void:
 	for edge in h.plan.border:h.plan.walls[edge]=[4,0,0]
 	old=h.snapshot()
 	old.version=4
+	old.floors[0].plan.erase("entrance")
 	old.floors[0].plan.erase("stair")
 	check(h.decode(old) and not h.plan.has_stairs() and h.plan.landing!=null,"no available backing keeps legacy entrance")
 	check(Home.new("").decode(h.snapshot()),"can still load crowded floor")

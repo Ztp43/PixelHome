@@ -1,6 +1,6 @@
 // Original town atlas. Town rendering and outdoor navigation share one street plan.
-module.exports=function({start,png,dot,shade}){
-const map=require('../art/town.json'),W=720,H=450,unit=map.unit
+module.exports=function({start,png,dot,shade},street=false){
+const map=require('../art/town.json'),W=street?1024:720,H=street?560:450,unit=map.unit
 start(W*2,H*2,0,0)
 for(let s=0;s<4;s++){
   let seed=947
@@ -8,7 +8,7 @@ for(let s=0;s<4;s++){
   const season=(...cs)=>cs[s], snow=s===3,clay='915138',ink='5f433a',red='cf5840',wood='a16543',white='fff2ce'
   const grass=season('a9cf79','8ac573','d8bf6f','dae6e2'),edge=season('62965a','508e58','ac804d','869fba')
   const X=s%2*W,Y=(s>>1)*H
-  const px=(x,y,c)=>{x=Math.round(x);y=Math.round(y);if(x>=0&&x<W&&y>=0&&y<H)dot(X+x,Y+y,c)}
+  const px=(x,y,c)=>{x=Math.round(x);y=Math.round(y)+(street?48:0);if(x>=0&&x<W&&y>=0&&y<H)dot(X+x,Y+y,c)}
   function line([x,y],[u,v],c){
     let n=Math.max(1,Math.ceil(Math.max(Math.abs(x-u),Math.abs(y-v))))
     for(let i=0;i<=n;i++)px(x+(u-x)*i/n,y+(v-y)*i/n,c)
@@ -55,7 +55,7 @@ for(let s=0;s<4;s++){
   }
   function tree(x,y,r=16,kind=0){
     const bark='835438',h=Math.round(r*2.35)
-    oval(x+4,y+1,r+4,Math.round(r*.42),shade(grass,-31))
+    oval(x+4,y+1,r+4,Math.round(r*.42),street?'38442048':shade(grass,-31))
     rect(x-3,y-h,7,h,ink);rect(x-2,y-h,4,h,bark);rect(x-2,y-10,2,8,'b27c4a')
     line([x-2,y-4],[x-5,y],bark)
     if(kind===2){
@@ -75,6 +75,10 @@ for(let s=0;s<4;s++){
       let a=rand(2*r)-r,b=rand(2*r)-r
       if(a*a+b*b<r*r)rect(x+a,y-h+b,3,2,s===0?'ffebd6':s===2?'ffbe63':'e7eb7a')
     }
+  }
+  if(street){
+    require('./street.cjs')({px,line,rect,oval,poly,shade,rand,season,snow,grass,flower,bush,tree})
+    continue
   }
   // Hazy hill village behind the playable streets.
   rect(0,0,W,H,grass)
@@ -344,5 +348,5 @@ for(let s=0;s<4;s++){
     }
   }
 }
-png('town')
+png(street?'street':'town')
 }

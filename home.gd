@@ -22,6 +22,7 @@ var book := Collection.new()
 signal rewarded(note: String)
 const ACTOR = COUNT
 const STAIR = COUNT+1
+const ENTRY = COUNT+2
 signal layout_changed(state: Array)
 const SIZE_FLOOR = Plan.SIZE
 const LIMIT = 64
@@ -36,6 +37,7 @@ var saved := true
 func _init(target: String = "user://saves/home_v5.json",legacy: String = "user://saves/home.json") -> void:
 	file = target
 	plan.landing=DEFAULT_STAIRS
+	plan.entrance=Plan.DEFAULT_ENTRY
 	items.resize(COUNT)
 	var layout := {
 		0:[0,4,3], 1:[7,1,0], 2:[5,6,0], 3:[2,0,0], 4:[0,8,3], 6:[6,7,2],
@@ -261,6 +263,7 @@ func decode(data: Variant) -> bool:
 	if version==5 and not data.has("stair_revision") and used_front_fallback(decoded[0].plan,decoded[0].items):
 		var aligned=corner_layout(decoded[0].plan,decoded[0].items)
 		if aligned!=null:decoded[0]=aligned
+	if decoded[0].plan.entrance==null:fit_entrance(decoded[0].plan,decoded[0].items)
 	level=current
 	plan=decoded[current].plan
 	items=decoded[current].items
@@ -270,10 +273,27 @@ func decode(data: Variant) -> bool:
 	book.refresh(Time.get_date_string_from_system())
 	return true
 
+func fit_entrance(layout:Plan,state:Array) -> void:
+	# Old saves keep every fitting. Prefer the starter wall, then the nearest
+	# reachable free exterior segment. M remains usable on fully packed plans.
+	if layout.passage(occupied(state))!="":return
+	var taken={}
+	for id in range(22,26):
+		if state[id]!=null:taken[Plan.hanging(state[id])]=true
+	var score=INF
+	for e in layout.border:
+		if taken.has(e) or not layout.safe_cells.has(Plan.base(e)):continue
+		if layout.entry_error(e)!="":continue
+		var dist=Plan.midpoint(e).distance_squared_to(Plan.midpoint(Plan.DEFAULT_ENTRY))
+		if dist<score:
+			layout.entrance=e
+			score=dist
+
 func decode_floor(data,version:int,index:int,decoded_book,seen:Dictionary):
 	if not data is Dictionary:return null
 	var next_plan=Plan.new(Plan.SIZE if index==0 else Plan.WING_SIZE)
 	if version>=3 and not next_plan.restore(data.get("plan")):return null
+	if index!=0 and next_plan.entrance!=null:return null
 	if version>=4 and next_plan.landing==null:return null
 	if version==5 and not data.plan.has("stair"):return null
 	if version<5:
@@ -470,6 +490,8 @@ func reason(id: int, row: Array, state: Array = items, layout=plan) -> String:
 			if j!=id and state[j]!=null and Plan.hanging(state[j])==e:return "这段墙面已有挂饰"
 		return ""
 	var bounds := rect(id,row)
+	if kind==0 and layout.entrance!=null and bounds.has_point(Plan.base(layout.entrance)):
+		return "请给入户门留出一格空地"
 	if layout.has_stairs() and layout.stair_rect().intersects(bounds):return "请避开实体楼梯"
 	var trouble=layout.footprint(bounds)
 	if trouble!="":return trouble
