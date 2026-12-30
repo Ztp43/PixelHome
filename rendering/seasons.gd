@@ -133,10 +133,13 @@ func background(g) -> void:
 		tree(g,p.x,p.y,.71+fposmod(p.x,.33),leaves,n)
 	# Distant landscape fades into a pale central clearing behind the house.
 	g.draw_texture_rect(g.house.GLOW,Rect2(-623,-291,2220,1630),false,Color("fff8dcac") if n<.5 else Color("c0c6ed42"))
+	particles(g,1040)
+
+func particles(g,width:int) -> void:
 	for i in range(140 if weather>=2 else 32):
 		var t=phase*(.65+.13*(i%4))
 		var y=fposmod(i*37+t*(365 if weather==2 else 48),914)
-		var x=fposmod(i*137+sin(i+t*1.2)*21-y*(.16 if weather==2 else .08),1040)
+		var x=fposmod(i*137+sin(i+t*1.2)*21-y*(.16 if weather==2 else .08),width)
 		if weather==2:g.draw_line(Vector2(x,y),Vector2(x-3,y+14),Color("efffff7c"),1.6)
 		elif weather==3:g.draw_rect(Rect2(x,y,3+i%4,3+i%4),Color("ffffffca"))
 		elif season!=1:

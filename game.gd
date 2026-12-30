@@ -3,6 +3,7 @@ const Home = preload("res://home.gd")
 const Plan=Home.Plan
 const Builder=preload("res://ui/build_panel.gd")
 var seasons=preload("res://rendering/seasons.gd").new()
+var town=preload("res://ui/town.gd").new()
 var house=preload("res://rendering/house_renderer.gd").new()
 var builder:Builder
 const Stairs=preload("res://rendering/stairs.gd")
@@ -95,6 +96,7 @@ func _ready() -> void:
 
 func _notification(what: int) -> void:
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and player!=null:
+		if town.visible:town.stop()
 		if not floors.in_flight():floors.walking_to=-1
 		else:floors.cancel_ascent()
 		if action.pending>=0:action.cancel()
@@ -111,6 +113,9 @@ func _process(delta: float) -> void:
 		if house.light_time==0:
 			seasons.update_calendar(Time.get_datetime_dict_from_system())
 			if home.book.refresh(Time.get_date_string_from_system()):queue_redraw()
+	if town.visible:
+		if not manual_test:town.tick(self,delta)
+		return
 	if seasons.visible or floors.visible or floors.choosing or journal.visible or help_open or confirm_empty or not strolling or manual_test: return
 	tick_player(delta)
 
@@ -233,13 +238,14 @@ func player_feet() -> Vector2:
 	return Stairs.feet(self,home.plan,floors.progress) if floors.in_flight() else project(player.at)
 
 func draw_player() -> void:
-	var feet=player_feet()
-	var size_px=1.12*scale_room
+	draw_resident(player,player_feet(),1.12*scale_room)
+
+func draw_resident(actor:Resident,feet:Vector2,size_px:float) -> void:
 	draw_set_transform(feet,0,Vector2(size_px,size_px*.39))
 	draw_circle(Vector2.ZERO,10.6,Color("56322e56"))
 	draw_circle(Vector2.ZERO,7,Color("50302c42"))
 	draw_set_transform(Vector2.ZERO)
-	var src=Rect2(40*player.frame,76*player.facing,40,76)
+	var src=Rect2(40*actor.frame,76*actor.facing,40,76)
 	var dst=Rect2((feet-Vector2(20,70)*size_px).round(),(src.size*size_px).round())
 	draw_texture_rect_region(PERSON,dst,src)
 
@@ -647,6 +653,7 @@ func help_screen() -> void:
 	btn("close",Rect2(975,196,47,46),"",true,false,"close")
 	var lines=[
 		["漫步","WASD 移动，或左键点地面、地毯自动绕路。"],
+		["小镇","M 出门或回家，点建筑前往，门口按 E 进入。"],
 		["互动","点座椅、床、书柜或电视。E 使用附近家具或起身。"],
 		["家园手册","按 J 查看日常、购买、手作和图鉴。"],
 		["布置","按 Tab 切换模式。选仓库物品自动进入布置。"],
@@ -657,14 +664,18 @@ func help_screen() -> void:
 		["修改布局","Ctrl + Z 撤销，Ctrl + Y 重做，G 切换网格。"],
 		["建造","B 进入建造。拖动扩建或砌墙，确认后统一结算。"]]
 	for i in range(lines.size()):
-		var y=282+36*i
+		var y=280+33*i
 		txt(lines[i][0],432,y,18,LEAF,true)
 		txt(lines[i][1],565,y,17,INK)
 	draw_line(Vector2(430,633),Vector2(1010,633),LINE,1)
-	txt("像素家园   v0.4.2     ·     离线版     ·     Godot 4.8",384,686,17,HAZEL,false,672)
+	txt("像素家园   v0.5.0     ·     离线版     ·     Godot 4.8",384,686,17,HAZEL,false,672)
 
 func _draw() -> void:
 	buttons.clear()
+	if town.visible:
+		town.render(self)
+		if journal.visible:journal.render(self)
+		return
 	background()
 	room_view()
 	if builder!=null:
@@ -674,6 +685,7 @@ func _draw() -> void:
 	warehouse()
 	floors.chip(self)
 	seasons.chip(self)
+	town.chip(self)
 	if seasons.visible:
 		seasons.render(self)
 		return
@@ -772,6 +784,11 @@ func change_zoom(amount: float) -> void:
 func trigger(k: String) -> void:
 	if journal.visible:
 		journal.event(self,k)
+		if town.visible and not journal.visible:
+			if k=="dismiss":
+				buttons.clear()
+				hover=""
+			else:town.close(self)
 		return
 	if k.begins_with("item"):
 		choose(k.substr(4).to_int(),true)
@@ -781,6 +798,7 @@ func trigger(k: String) -> void:
 		page=0
 	else:
 		match k:
+			"town":town.open(self)
 			"floors":floors.open(self)
 			"season":
 				mode(true)
@@ -873,6 +891,9 @@ func _input(e: InputEvent) -> void:
 				if e.button_index==MOUSE_BUTTON_RIGHT: trigger("dismiss")
 			queue_redraw()
 		return
+	if town.visible:
+		town.input(self,e)
+		return
 	if e is InputEventKey:
 		var key=e.physical_keycode if e.physical_keycode!=0 else e.keycode
 		if key in Resident.MOVE_KEYS:
@@ -893,6 +914,7 @@ func _input(e: InputEvent) -> void:
 		if e.keycode in [KEY_F1,KEY_ESCAPE] and help_open:
 			trigger("close")
 		elif help_open: return
+		elif e.keycode==KEY_M:trigger("town")
 		elif e.keycode==KEY_F:trigger("floors")
 		elif e.keycode==KEY_B:trigger("build")
 		elif e.keycode==KEY_J:trigger("journal")
@@ -1098,6 +1120,7 @@ func test_ui() -> void:
 	failures+=await test_life(output)
 	failures+=await test_construction(output)
 	failures+=await test_floors(output)
+	failures+=await test_town(output)
 	print("UI TESTS: ",failures," failures")
 	get_tree().quit(failures)
 
@@ -1398,4 +1421,72 @@ func test_floors(output:String) -> int:
 	seasons.set_preview(-1,self)
 	if seasons.preview>=0 or before!=home.snapshot():errors+=1
 	print("FLOORS UI TESTS: ",errors," failures")
+	return errors
+
+func test_town(output:String) -> int:
+	var errors=0
+	var saved=home.snapshot().duplicate(true)
+	var here=player.at
+	var camera=[pan,zoom]
+	seasons.set_preview(0,self)
+	mouse=Vector2.ZERO
+	await example_frame(output,"doorplate")
+	test_click(buttons["town"].get_center(),true)
+	if not town.visible:return 1
+	await example_frame(output,"town")
+	test_click(town.centres[4],true)
+	for j in 12:town.tick(self,.05)
+	if town.target!=4 or town.walker.route.is_empty():errors+=1
+	test_key(KEY_A,true)
+	town.tick(self,.05)
+	test_key(KEY_A,false)
+	if town.target!=-1 or not town.walker.route.is_empty():errors+=1
+	var manual=town.project(Vector2(-4.5,.5))
+	test_click(manual,true)
+	for j in 90:town.tick(self,.05)
+	if not town.walker.at.is_equal_approx(town.unproject(manual)):errors+=1
+	for i in [4,1,3,2]:
+		test_click(buttons["place"+str(i)].get_center(),true)
+		for j in 360:
+			town.tick(self,.05)
+			if journal.visible:break
+			if i==4 and j==20:await example_frame(output,"town-crossing")
+		if not journal.visible or journal.page!=int(town.data.places[i].page):
+			printerr("Town destination failed ",i," ",town.walker.at)
+			return errors+1
+		if i==1:await example_frame(output,"town-market")
+		test_key(KEY_ESCAPE,true)
+		if journal.visible or not town.visible or town.nearby()!=i:errors+=1
+		await RenderingServer.frame_post_draw
+		seasons.set_preview(i%4,self)
+		mouse=Vector2.ZERO
+		hover=""
+		await example_frame(output,"town-season"+str(i%4))
+	test_key(KEY_E,true)
+	if not journal.visible or journal.page!=0:errors+=1
+	test_key(KEY_ESCAPE,true)
+	await RenderingServer.frame_post_draw
+	test_click(town.centres[0],true)
+	for j in 300:town.tick(self,.05)
+	if town.visible or saved!=home.snapshot() or player.at!=here or camera!=[pan,zoom]:errors+=1
+	test_key(KEY_M,true)
+	await RenderingServer.frame_post_draw
+	test_click(town.centres[1],true)
+	for j in 300:town.tick(self,.05)
+	await RenderingServer.frame_post_draw
+	if not buttons.has("view30"):return errors+1
+	test_click(buttons["view30"].get_center(),true)
+	if journal.visible or town.visible or selected!=30 or not moving:errors+=1
+	mode(true)
+	test_key(KEY_M,true)
+	test_key(KEY_ESCAPE,true)
+	if town.visible or home.snapshot()!=saved:errors+=1
+	# The same front door serves every level, including an upstairs room.
+	if home.travel(1,Vector2(home.plan.landing)+Resident.HALF)!="":errors+=1
+	var upstairs=home.snapshot().duplicate(true)
+	test_key(KEY_M,true)
+	test_key(KEY_E,true)
+	if town.visible or home.level!=1 or home.snapshot()!=upstairs:errors+=1
+	seasons.set_preview(-1,self)
+	print("TOWN UI TESTS: ",errors," failures")
 	return errors

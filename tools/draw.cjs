@@ -233,6 +233,8 @@ function furniture(id){
   plant(3,1,46,.55);break
  }
 }
+require('./town.cjs')({start,png,dot,shade});
+if(process.argv.includes('--town')) process.exit(0);
 detail=2;
 start(192*8,192*18,0,0);
 for(let i=0;i<36;i++)for(R=0;R<4;R++){
